@@ -874,6 +874,16 @@ function meoLabels(o) {
 const prismEyes = () => ['od', 'og'].filter(e => num(S.rx[e].prism) > 0);
 const tintColors = () => cfg.tints.find(t => t.id === S.opts.tint)?.colors || [];
 const curColor = () => { const l = tintColors(); return l.find(c => c.name === S.opts.color) || l[0] || null; };
+// mesures FIT et code CVP à reporter dans MyEasyOptic (fiche équipement › Verre personnalisé, Observations)
+function meoMesures() {
+  const v = id => { const m = cfg.fit.find(x => x.id === id); const n = num(S.mes[id]); return m && visibleMes().includes(m) && n != null ? String(n).replace('.', ',') : ''; };
+  const cap = num(S.mes.cap);
+  const mesures = { dvo: v('dvo'), crod: v('crod'), crog: v('crog'), inclinaison: v('panto'), galbe: v('galbe'), cap: cap != null && cap !== 0 ? v('cap') : '' };
+  const has = Object.values(mesures).some(Boolean);
+  const cvp = String(S.mes.cvp ?? '').trim();
+  return { mesures: has ? mesures : null, cvp };
+}
+
 function sendToMeo() {
   const o = current.find(x => x.key === S.selected);
   if (!o || !meo || meo.closed) return toast("MyEasyOptic n'est plus ouvert : relancez le bouton « → Podium » depuis le devis.");
@@ -886,7 +896,7 @@ function sendToMeo() {
   const prisms = o.classA ? [] : prismEyes();
   if (prisms.length) supps.push({ code: cfg.supplements.prismCode || '550', lib: 'Prisme standard', name: `Prisme standard ${prisms.map(eyeName).join('/')}`, eyes: prisms });
   logStat(o, l);
-  meo.postMessage({ type: 'podium-verres', v: 2, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal }, MEO_ORIGIN);
+  meo.postMessage({ type: 'podium-verres', v: 2, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal, ...meoMesures() }, MEO_ORIGIN);
   try { meo.focus(); } catch (e) {}
   // Podium a été ouvert par MyEasyOptic : on referme l'onglet (sans effet si Podium a été ouvert à la main)
   setTimeout(() => window.close(), 600);
