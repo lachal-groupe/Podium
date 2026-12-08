@@ -60,6 +60,12 @@ function migrate(c) {
     c.trVersion = window.PODIUM_DEFAULT.trVersion;
   }
   if (!c.optionImages) c.optionImages = clone(window.PODIUM_DEFAULT.optionImages || {});
+  // mesures : la DVO est saisie par œil (colonne de prise de mesure) ; l'ancienne DVO unique garde ses seuils
+  const iDvo = (c.fit || []).findIndex(m => m.id === 'dvo');
+  if (iDvo >= 0 && !c.fit.some(m => m.id === 'dvod')) {
+    const old = c.fit[iDvo];
+    c.fit.splice(iDvo, 1, { ...clone(old), id: 'dvod', name: 'DVO droit' }, { ...clone(old), id: 'dvog', name: 'DVO gauche' });
+  }
   // nouvelle version des fiches (textes du PDF Essilor, visuels) : remplace les fiches non retouchées dans les paramètres
   const fresh = (c.ficheVersion || 1) < (window.PODIUM_DEFAULT.ficheVersion || 1);
   if (fresh) c.ficheVersion = window.PODIUM_DEFAULT.ficheVersion;
@@ -94,6 +100,7 @@ function setCfg(c, persist = true) { cfg = c; if (persist) saveCfg(); else try {
 const defaultMes = () => Object.fromEntries(cfg.fit.filter(m => m.default != null).map(m => [m.id, String(m.default)]));
 const blankClient = () => ({
   step: 1, rx: { od: {}, og: {} }, mes: defaultMes(), alt: 'dvo', mixed: false,
+  mon: {}, mesSource: null, colonne: null, // centrage et boxing ; mesure importée de la colonne ; ce qui a été proposé
   frame: { type: cfg.frames[0]?.id, price: null }, mode: 'auto',
   // blueMat coché par défaut : les verres BUC / EPS sont présentés ; décoché : uniquement les verres sans BUC / EPS
   opts: { precal: false, blue: false, blueMat: true, blueTr: false, ar: false, arSel: [], photo: false, tint: 'trs', color: null, antifatigue: false, boost: null, panierA: false, noFit: false, noTrack: false, showFit: false },
@@ -170,13 +177,78 @@ const progEye = () => addOf('od') > 0 ? 'od' : 'og';
 const isProg = () => S.mode === 'prog' || (S.mode === 'auto' && (addOf('od') > 0 || addOf('og') > 0));
 const isMixed = () => S.mode !== 'unif' && mixedRx() && S.mixed;
 
+// Méridien le plus fort d'un œil, puis des deux yeux
+function strongestOf(e) {
+  const sph = num(S.rx[e].sph), cyl = num(S.rx[e].cyl) || 0;
+  if (sph == null && !cyl) return null;
+  const a = sph || 0, b = a + cyl;
+  return Math.abs(b) > Math.abs(a) ? b : a;
+}
 function strongest() {
   let best = null;
+  for (const e of ['od', 'og']) { const p = strongestOf(e); if (p != null && (best == null || Math.abs(p) > Math.abs(best))) best = p; }
+  return best;
+}
+/* Formes types Essilor (mêmes numéros que le Précalibrage MyEasyOptic), œil droit vu par le porteur :
+   côté nasal à gauche (x < 0), haut en y > 0 ; contour ramené au boxing (−1…1 en largeur et en hauteur).
+   ratio : hauteur / largeur de la forme dessinée, pour proposer la forme la plus proche du boxing du client. */
+const FORMES = [
+  { n: 1, nom: 'Rectangle arrondi', ratio: 0.826, p: [0.99,0.0,1.0,0.18,0.98,0.36,0.92,0.54,0.82,0.7,0.68,0.83,0.52,0.91,0.34,0.96,0.17,0.99,-0.0,1.0,-0.18,0.99,-0.36,0.98,-0.54,0.94,-0.72,0.86,-0.86,0.72,-0.94,0.54,-0.98,0.36,-0.99,0.18,-1.0,0.0,-0.99,-0.18,-0.99,-0.36,-0.95,-0.55,-0.85,-0.72,-0.7,-0.84,-0.53,-0.92,-0.35,-0.97,-0.18,-1.0,-0.0,-1.0,0.17,-1.0,0.34,-0.96,0.51,-0.9,0.66,-0.8,0.78,-0.66,0.85,-0.5,0.9,-0.33,0.95,-0.17] },
+  { n: 2, nom: 'Ronde', ratio: 0.978, p: [0.99,0.0,1.0,0.18,0.98,0.36,0.91,0.53,0.8,0.67,0.66,0.79,0.51,0.88,0.35,0.96,0.18,0.99,-0.01,1.0,-0.19,0.99,-0.36,0.96,-0.53,0.89,-0.68,0.8,-0.81,0.67,-0.92,0.52,-0.97,0.35,-1.0,0.17,-1.0,0.0,-0.98,-0.17,-0.95,-0.34,-0.89,-0.51,-0.8,-0.66,-0.68,-0.8,-0.53,-0.9,-0.36,-0.96,-0.19,-0.99,-0.01,-1.0,0.17,-0.98,0.34,-0.94,0.49,-0.86,0.63,-0.75,0.73,-0.62,0.83,-0.48,0.9,-0.33,0.95,-0.17] },
+  { n: 3, nom: 'Pantos', ratio: 0.913, p: [0.89,-0.01,0.96,0.17,1.0,0.37,0.99,0.58,0.89,0.75,0.72,0.87,0.54,0.95,0.35,0.98,0.17,1.0,-0.01,1.0,-0.18,0.98,-0.35,0.93,-0.52,0.88,-0.68,0.8,-0.83,0.69,-0.93,0.53,-0.98,0.35,-1.0,0.17,-1.0,-0.01,-0.99,-0.18,-0.97,-0.36,-0.93,-0.54,-0.84,-0.71,-0.71,-0.85,-0.55,-0.94,-0.37,-0.99,-0.18,-1.0,-0.01,-0.96,0.15,-0.89,0.28,-0.81,0.39,-0.71,0.49,-0.61,0.59,-0.51,0.67,-0.4,0.74,-0.28,0.82,-0.16] },
+  { n: 4, nom: 'Aviateur', ratio: 0.804, p: [0.93,0.0,0.98,0.18,1.0,0.37,0.94,0.56,0.82,0.7,0.67,0.81,0.5,0.89,0.33,0.95,0.16,0.98,-0.0,1.0,-0.18,0.99,-0.36,0.98,-0.54,0.94,-0.72,0.86,-0.88,0.75,-0.99,0.57,-1.0,0.37,-0.98,0.17,-0.94,0.0,-0.92,-0.16,-0.87,-0.32,-0.82,-0.48,-0.74,-0.63,-0.65,-0.77,-0.51,-0.88,-0.35,-0.95,-0.18,-0.99,-0.0,-1.0,0.16,-0.97,0.33,-0.92,0.47,-0.84,0.6,-0.72,0.69,-0.59,0.77,-0.45,0.82,-0.31,0.88,-0.16] },
+  { n: 5, nom: 'Ovale', ratio: 0.783, p: [1.0,0.02,0.98,0.19,0.94,0.37,0.86,0.52,0.75,0.66,0.62,0.78,0.48,0.87,0.32,0.93,0.16,0.97,-0.01,1.0,-0.18,0.99,-0.35,0.95,-0.51,0.89,-0.65,0.79,-0.78,0.66,-0.88,0.52,-0.95,0.36,-0.99,0.19,-1.0,0.02,-0.99,-0.16,-0.95,-0.33,-0.88,-0.49,-0.79,-0.64,-0.66,-0.77,-0.51,-0.86,-0.35,-0.93,-0.18,-0.98,-0.01,-1.0,0.16,-0.98,0.33,-0.93,0.49,-0.86,0.62,-0.76,0.75,-0.63,0.86,-0.49,0.94,-0.34,0.98,-0.16] },
+  { n: 6, nom: 'Rectangle, haut anguleux', ratio: 0.804, p: [0.89,0.0,0.95,0.17,1.0,0.38,1.0,0.6,0.9,0.78,0.73,0.89,0.53,0.95,0.35,0.98,0.17,0.99,-0.0,1.0,-0.18,0.99,-0.35,0.97,-0.52,0.92,-0.7,0.85,-0.86,0.74,-0.96,0.56,-1.0,0.37,-1.0,0.18,-0.97,0.0,-0.96,-0.17,-0.95,-0.35,-0.91,-0.54,-0.83,-0.71,-0.69,-0.84,-0.52,-0.92,-0.35,-0.97,-0.18,-0.99,-0.0,-1.0,0.16,-0.98,0.33,-0.94,0.47,-0.84,0.59,-0.73,0.69,-0.59,0.76,-0.45,0.8,-0.3,0.83,-0.15] },
+  { n: 7, nom: 'Trapèze', ratio: 0.783, p: [0.95,0.01,0.98,0.19,1.0,0.39,0.95,0.58,0.83,0.74,0.67,0.85,0.49,0.91,0.32,0.94,0.15,0.97,-0.01,1.0,-0.18,0.98,-0.35,0.95,-0.51,0.9,-0.7,0.84,-0.85,0.73,-0.96,0.57,-0.99,0.37,-0.99,0.19,-1.0,0.01,-0.99,-0.18,-0.99,-0.36,-0.96,-0.56,-0.85,-0.72,-0.7,-0.83,-0.52,-0.9,-0.36,-0.96,-0.18,-0.99,-0.01,-1.0,0.15,-0.98,0.32,-0.95,0.48,-0.88,0.63,-0.79,0.75,-0.65,0.81,-0.49,0.86,-0.33,0.91,-0.17] },
+  { n: 8, nom: 'Carré arrondi', ratio: 0.848, p: [0.95,-0.01,0.99,0.18,1.0,0.37,0.94,0.55,0.82,0.69,0.66,0.79,0.5,0.88,0.33,0.94,0.16,0.98,-0.0,1.0,-0.18,1.0,-0.35,0.96,-0.52,0.9,-0.67,0.8,-0.8,0.67,-0.9,0.52,-0.96,0.35,-1.0,0.18,-0.99,-0.01,-0.95,-0.18,-0.91,-0.34,-0.86,-0.51,-0.78,-0.67,-0.66,-0.8,-0.51,-0.89,-0.34,-0.94,-0.17,-0.99,-0.0,-1.0,0.16,-0.97,0.32,-0.92,0.48,-0.85,0.6,-0.74,0.7,-0.61,0.77,-0.46,0.84,-0.32,0.89,-0.17] },
+];
+const DIAM_MARGE = 2, DIAM_REF = 60;
+const formePts = f => { const r = []; for (let i = 0; i < f.p.length; i += 2) r.push([f.p[i], f.p[i + 1]]); return r; };
+/* Diamètre utile d'un œil (mm) : croix sur la pupille, cercle jusqu'au point du contour le plus éloigné, + marge.
+   Contour = forme type étirée au boxing A × B ; pupille décalée de dx vers le nez et de dy en hauteur. */
+function diamForme(f, A, B, dx, dy) {
+  let max = 0;
+  for (const [x, y] of formePts(f)) max = Math.max(max, Math.hypot(x * A / 2 + dx, y * B / 2 - dy));
+  return Math.ceil(2 * max + DIAM_MARGE);
+}
+// Forme choisie par l'opticien, sinon la plus proche du rapport B / A (à égalité, la plus exigeante en diamètre)
+function formeAuto() {
+  const A = num(S.mon.boxA), B = num(S.mon.boxB);
+  if (!(A > 20 && B > 10)) return FORMES[0];
+  const r = B / A, ecart = f => Math.abs(f.ratio - r), best = Math.min(...FORMES.map(ecart));
+  const proches = FORMES.filter(f => ecart(f) <= best + 0.03);
+  const dmax = f => Math.max(...['od', 'og'].map(e => { const c = centreDe(e); return c ? diamForme(f, A, B, c.dx, c.dy) : 0; }));
+  return proches.sort((a, b) => dmax(b) - dmax(a) || ecart(a) - ecart(b))[0];
+}
+const formeCourante = () => FORMES.find(f => f.n === +S.mon.forme) || formeAuto();
+function centreDe(e) {
+  const A = num(S.mon.boxA), B = num(S.mon.boxB), D = num(S.mon.pont), ec = num(S.mon['ecVL.' + e]), h = num(S.mon['haut.' + e]);
+  if (!(A > 20 && B > 10 && D >= 0 && ec > 20)) return null;
+  return { A, B, dx: (A + D) / 2 - ec, dy: h > 0 ? h - B / 2 : 0, sansHauteur: !(h > 0) };
+}
+function diametreUtile(e) {
+  const c = centreDe(e); if (!c) return null;
+  const f = formeCourante();
+  return { d: diamForme(f, c.A, c.B, c.dx, c.dy), dx: c.dx, dy: c.dy, sansHauteur: c.sansHauteur, forme: f.n };
+}
+// Boxing E (grande diagonale de la forme), pour le Précalibrage
+function boxingE() {
+  const A = num(S.mon.boxA), B = num(S.mon.boxB); if (!(A > 20 && B > 10)) return null;
+  const P = formePts(formeCourante()).map(([x, y]) => [x * A / 2, y * B / 2]);
+  let m = 0; for (const a of P) for (const b of P) m = Math.max(m, Math.hypot(a[0] - b[0], a[1] - b[1]));
+  return Math.round(m * 10) / 10;
+}
+const formeSvg = (f, cls = '') => `<svg viewBox="-1.12 -1.0 2.24 2.0" class="${cls}" aria-hidden="true"><path d="M${formePts(f).map(([x, y]) => `${x} ${(-y * f.ratio).toFixed(2)}`).join('L')}Z"/></svg>`;
+// Œil le plus épais (puissance × diamètre²) : sert aux épaisseurs et au conseil d'amincissement.
+// Un grand diamètre utile alourdit la puissance retenue pour le conseil (jamais l'inverse : une petite monture ne fait pas baisser l'indice)
+function lensCase() {
+  let best = null;
   for (const e of ['od', 'og']) {
-    const sph = num(S.rx[e].sph), cyl = num(S.rx[e].cyl) || 0;
-    if (sph == null && !cyl) continue;
-    for (const p of [sph || 0, (sph || 0) + cyl]) if (best == null || Math.abs(p) > Math.abs(best)) best = p;
+    const p = strongestOf(e); if (p == null) continue;
+    const du = diametreUtile(e), r = du ? du.d / 2 : 32.5, score = Math.abs(p) * r * r;
+    if (!best || score > best.score) best = { e, p, du, r, score, k: du ? Math.max(1, (du.d / DIAM_REF) ** 2) : 1 };
   }
+  if (best) best.eq = best.p * best.k;
   return best;
 }
 const frameDef = () => cfg.frames.find(f => f.id === S.frame.type) || cfg.frames[0];
@@ -191,13 +263,13 @@ function frameMatWarn(m) {
   if (!f || !m || m.index >= (f.minIndex || 0) - 1e-9 || (f.ok || []).includes(m.id)) return '';
   return `Attention ${m.name} non recommandé pour ce type de montage`;
 }
-const recommendedIndex = () => Math.max(thinningIndex(strongest()) || 0, frameDef()?.minIndex || 0);
+const recommendedIndex = () => Math.max(thinningIndex(lensCase()?.eq ?? null) || 0, frameDef()?.minIndex || 0);
 const matsSorted = () => cfg.materials.filter(m => m.shown !== false).sort((a, b) => a.index - b.index);
 
-// Épaisseur estimée (mm) — indicatif, diamètre 65 mm
-function thickness(mat, p) {
+// Épaisseur estimée (mm) — indicatif ; h : demi-diamètre utile (65 mm par défaut)
+function thickness(mat, p, h = 32.5) {
   if (p == null || p === 0) return null;
-  const h = 32.5, sag = h * h * Math.abs(p) / (2000 * (mat.index - 1));
+  const sag = h * h * Math.abs(p) / (2000 * (mat.index - 1));
   const centre = mat.index >= 1.67 ? 1.1 : mat.index >= 1.6 ? 1.2 : mat.index >= 1.59 ? 1.3 : 2.0;
   return p < 0 ? { where: 'bord', mm: centre + sag, min: centre } : { where: 'centre', mm: 1.0 + sag, min: 1.0 };
 }
@@ -272,7 +344,7 @@ function netMatAllowed(R, mat, eyes) {
 // Suppléments de fabrication liés à la correction (cylindre, forte sphère…) : œil le plus cher
 const netExtra = (R, eyes) => Math.max(0, ...eyes.map(x => (R.extra || []).reduce((t, e) => t + (ruleMatch(e.when, x) ? +e.supp || 0 : 0), 0)));
 // Verre individualisé (Kalixia) : tarif plein si au moins une mesure saisie sort des normes, sinon décote
-const fitJustified = F => Object.entries(F.norms || {}).some(([id, r]) => { const v = num(S.mes[id]); return v != null && !inRange(v, r); });
+const fitJustified = F => Object.entries(F.norms || {}).some(([id, r]) => (id === 'dvo' ? ['dvod', 'dvog'] : [id]).some(k => { const v = num(S.mes[k]); return v != null && !inRange(v, r); }));
 // Prix réseau selon les règles de la grille (fiches Essilor « Podium – Règles … ») :
 //  - Actil (base) : relevé MyEasyOptic (sphère ≤ 2) − base de la matière relevée + base de la matière pour la classe de sphère ;
 //  - autres : tarif relevé dans MyEasyOptic, identique quelle que soit la correction ;
@@ -518,6 +590,38 @@ function buildMesures() {
     <span class="mlabel">${esc(m.name)}${m.unit ? ` (${esc(m.unit)})` : ''}</span>
     <input data-mes="${m.id}" inputmode="${m.track ? 'text' : 'decimal'}" placeholder="—" value="${esc(S.mes[m.id] ?? '')}">
     <span class="mstate" data-state="${m.id}">—</span></div>`).join('');
+  buildCentrage();
+}
+// Centrage et monture (colonne ou saisie) : servent au Précalibrage MyEasyOptic et au diamètre minimum
+const CENTRAGE = [{ id: 'ecVL', name: 'Écart VL' }, { id: 'ecVP', name: 'Écart VP' }, { id: 'haut', name: 'Hauteur' }];
+const COTES = [{ id: 'boxA', name: 'Cote A' }, { id: 'boxB', name: 'Cote B' }, { id: 'pont', name: 'Cote D' }];
+function buildCentrage() {
+  const box = $('#centrage'); if (!box) return;
+  const inp = k => `<input data-mon="${k}" inputmode="decimal" placeholder="—" value="${esc(S.mon[k] ?? '')}">`;
+  box.innerHTML = `<div class="ctr-h"><span class="mlabel">Centrage (mm)</span><span id="colSrc"></span></div>
+    <div class="ctr-grid"><span></span>${CENTRAGE.map(c => `<label>${esc(c.name)}</label>`).join('')}
+      ${['od', 'og'].map(e => `<span class="eye">${eyeName(e)}</span>${CENTRAGE.map(c => inp(c.id + '.' + e)).join('')}`).join('')}</div>
+    <div class="ctr-info"><span>Monture</span>${COTES.map(c => `<label>${esc(c.name)} ${inp(c.id)}</label>`).join('')}<span id="ctrDiam"></span></div>
+    <div class="ctr-formes" id="ctrFormes"></div>`;
+  renderColSrc(); renderDiam();
+}
+function renderDiam() {
+  const el = $('#ctrDiam'); if (!el) return;
+  const d = ['od', 'og'].map(diametreUtile);
+  el.innerHTML = d.some(Boolean) ? `Ø utile ${d.map((x, i) => `${eyeName(i ? 'og' : 'od')} <b>${x ? x.d : '—'}</b>`).join(' · ')} mm` : '';
+  el.title = 'Diamètre de verre nécessaire : point du contour le plus éloigné de la pupille, + 2 mm';
+  const fz = $('#ctrFormes'); if (!fz) return;
+  const cur = formeCourante(), auto = !FORMES.some(f => f.n === +S.mon.forme), ph = typeof Colonne !== 'undefined' && Colonne.photoChoisie();
+  fz.innerHTML = `${ph ? `<img class="ctr-ph" src="${ph}" alt="Photo de la mesure">` : ''}<span class="ctr-fl">Forme ${cur.n}<small>${esc(cur.nom)}${auto ? ' · auto' : ''}</small></span>
+    ${FORMES.map(f => `<button type="button" class="fm${f.n === cur.n ? ' on' : ''}" data-forme="${f.n}" title="Forme type ${f.n} : ${esc(f.nom)}">${formeSvg(f)}<i>${f.n}</i></button>`).join('')}
+    ${auto ? '' : '<button type="button" class="link" data-forme="auto">auto</button>'}`;
+}
+function renderColSrc() {
+  const el = $('#colSrc'); if (!el) return;
+  const src = S.mesSource;
+  el.innerHTML = src?.type === 'colonne'
+    ? `<span class="col-chip">📷 Colonne · ${esc(src.label)}</span>${Colonne.active() ? ' <button class="link" data-colonne="ouvrir">changer</button>' : ''}`
+    : Colonne.active() ? `<button class="link" data-colonne="ouvrir">📷 Mesures de la colonne</button>` : '<span class="ctr-off">Saisie manuelle · poste sans colonne</span>';
 }
 function buildNetSeg() {
   $('#netSeg').innerHTML = (cfg.networks || []).map(n => `<button type="button" data-net="${esc(n.id)}" aria-pressed="false">${esc(n.name)}</button>`).join('');
@@ -576,7 +680,9 @@ function renderEntry() {
   const p = strongest(), recMat = matsSorted().find(m => m.index >= recommendedIndex());
   const info = [`<span class="pill brand">${isMixed() ? 'Progressif + unifocal' : isProg() ? 'Progressif' : 'Unifocal'}${S.mode === 'auto' ? ' · auto' : ''}</span>`];
   if (p != null) info.push(`<span class="pill">Méridien max ${fmtRx('sph', p)}</span>`);
-  if (recMat && p != null) info.push(`<span class="pill">Conseil : ${esc(recMat.name)} ${recMat.index}</span>`);
+  const lc = lensCase();
+  if (lc?.du) info.push(`<span class="pill">Ø utile ${lc.du.d} mm ${eyeName(lc.e)}</span>`);
+  if (recMat && p != null) info.push(`<span class="pill${lc?.k > 1 && thinningIndex(lc.eq) > thinningIndex(p) ? ' warn' : ''}">Conseil : ${esc(recMat.name)} ${recMat.index}${lc?.k > 1 && thinningIndex(lc.eq) > thinningIndex(p) ? ' · grand diamètre' : ''}</span>`);
   $('#rxInfo').innerHTML = rxErrors().map(m => `<span class="pill err">⚠ ${esc(m)}</span>`).join('') + info.join('');
 
   const f = frameDef();
@@ -654,10 +760,10 @@ let arOpen = false;
 
 // Choix de la matière : profils de verres convexes (correction positive) ou concaves (négative)
 function renderLenses() {
-  const p = strongest(), rec = recommendedIndex(), minFrame = frameDef()?.minIndex || 0;
+  const lc = lensCase(), p = lc ? lc.p : null, rec = recommendedIndex(), minFrame = frameDef()?.minIndex || 0;
   const recMat = matsSorted().find(m => m.index >= rec);
   const plus = p != null && p > 0;
-  const rows = matsSorted().map(m => ({ m, t: thickness(m, p) }));
+  const rows = matsSorted().map(m => ({ m, t: thickness(m, p, lc?.r) }));
   const maxmm = Math.max(...rows.map(r => r.t?.mm || 0), 4);
   const sel = S.material === 'auto' ? recMat?.id : S.material;
   const lens = t => {
@@ -855,6 +961,7 @@ function fromMeo(d) {
   $('#framePrice').value = price == null ? '' : eur(price);
   renderEntry();
   toast('Correction et prix monture reçus de MyEasyOptic');
+  Colonne.nouveauDossier();
 }
 // Libellé MyEasyOptic du verre de chaque œil
 // Verre de chaque œil pour MyEasyOptic : libellé exact et code EDI
@@ -878,7 +985,7 @@ const curColor = () => { const l = tintColors(); return l.find(c => c.name === S
 function meoMesures() {
   const v = id => { const m = cfg.fit.find(x => x.id === id); const n = num(S.mes[id]); return m && visibleMes().includes(m) && n != null ? String(n).replace('.', ',') : ''; };
   const cap = num(S.mes.cap);
-  const mesures = { dvo: v('dvo'), crod: v('crod'), crog: v('crog'), inclinaison: v('panto'), galbe: v('galbe'), cap: cap != null && cap !== 0 ? v('cap') : '' };
+  const mesures = { dvo: v('dvod') || v('dvog'), dvod: v('dvod'), dvog: v('dvog'), crod: v('crod'), crog: v('crog'), inclinaison: v('panto'), galbe: v('galbe'), cap: cap != null && cap !== 0 ? v('cap') : '' };
   const has = Object.values(mesures).some(Boolean);
   const cvp = String(S.mes.cvp ?? '').trim();
   return { mesures: has ? mesures : null, cvp };
@@ -958,6 +1065,7 @@ function statDetails(o, frame, prism) {
     addition: add || '',
     extension: S.ctx?.version || '',
     magasinTrack: yn(storeOf()?.track),
+    ...Colonne.stat(),
   };
 }
 function logStat(o, l) {
@@ -1127,17 +1235,19 @@ function openClassA(o) {
 }
 
 function openThinning() {
-  const p = strongest();
-  const rows = matsSorted().map(m => ({ m, t: thickness(m, p) }));
+  const lc = lensCase(), p = lc ? lc.p : null, base = p != null ? thinningIndex(p) : null, plus = lc && lc.k > 1 && thinningIndex(lc.eq) > base;
+  const rows = matsSorted().map(m => ({ m, t: thickness(m, p, lc?.r) }));
   const maxmm = Math.max(...rows.map(r => r.t?.mm || 0), 1);
   const f = x => x.toFixed(2).replace('.', ',');
   openModal(`<div class="modal-pad">
     <div class="row" style="justify-content:space-between"><h3>Amincissement</h3><button class="btn icon ghost" data-close>✕</button></div>
-    ${p != null ? `<p style="color:var(--ink-2);margin-top:0">Épaisseur estimée au ${p < 0 ? 'bord' : 'centre'} pour ${fmtRx('sph', p)} (diamètre 65 mm, valeurs indicatives).</p>
+    ${p != null ? `<p style="color:var(--ink-2);margin-top:0">Épaisseur estimée au ${p < 0 ? 'bord' : 'centre'} pour ${fmtRx('sph', p)} ${eyeName(lc.e)}, ${lc.du ? `<b>Ø utile ${lc.du.d} mm</b> (forme type ${lc.du.forme}, boxing, écart et hauteur${lc.du.sansHauteur ? ' : hauteur manquante, verre centré en hauteur' : ''})` : 'diamètre 65 mm par défaut (renseignez le centrage et la monture pour le diamètre utile)'}. Valeurs indicatives.</p>
+    ${plus ? `<p class="mat-warn" style="margin-top:0">Grand diamètre (${lc.du.d} mm) : le conseil retient une puissance équivalente de ${fmtRx('sph', lc.eq)}, d'où un indice plus fort qu'avec la seule correction.</p>` : ''}
     <div class="stack" style="gap:8px;margin-bottom:18px">${rows.map(r => `<div class="row" style="flex-wrap:nowrap"><b style="width:110px">${esc(r.m.name)} ${r.m.index}</b>
       <div style="flex:1;background:var(--surface-2);border-radius:8px;height:22px;overflow:hidden"><div style="height:100%;width:${(r.t.mm / maxmm * 100).toFixed(0)}%;background:linear-gradient(90deg,#3f7bff,#0b2a7a);border-radius:8px"></div></div>
       <b style="width:70px;text-align:right">${r.t.mm.toFixed(1).replace('.', ',')} mm</b></div>`).join('')}</div>` : '<p style="color:var(--ink-2)">Saisissez la correction pour estimer les épaisseurs.</p>'}
     <h4 style="margin:0 0 8px">Règle de conseil</h4>
+    <p style="color:var(--ink-2);margin:0 0 8px;font-size:13px">Au-delà d'un Ø utile de ${DIAM_REF} mm, la puissance est majorée comme l'épaisseur (au carré du diamètre) avant d'appliquer la règle.</p>
     <table class="ptable" style="margin-bottom:16px"><thead><tr><th>Puissance max (méridien)</th><th>Indice conseillé</th></tr></thead><tbody>
     ${[...cfg.thinning].sort((a, b) => a.max - b.max).map((r, i, a) => `<tr><td>${i === 0 ? `jusqu'à ${f(r.max)}` : i === a.length - 1 ? `au-delà de ${f(a[i - 1].max)}` : `de ${f(a[i - 1].max)} à ${f(r.max)}`} D</td><td>${r.index}</td></tr>`).join('')}
     </tbody></table>
@@ -1181,9 +1291,16 @@ function bindMain() {
     const b = e.target.closest('[data-alt]'); if (!b || b.dataset.alt === S.alt) return;
     S.alt = b.dataset.alt;
     cfg.fit.filter(m => m.alt && m.alt !== S.alt).forEach(m => delete S.mes[m.id]); // DVO ou CRO, pas les deux
-    buildMesures(); renderEntry();
+    const alt = S.colonne?.alt?.[S.alt]; if (alt) Object.assign(S.mes, alt);
+    buildMesures(); renderEntry(); Colonne.memoriser();
   });
-  $('#mesGrid').addEventListener('input', e => { const id = e.target.dataset.mes; if (!id) return; S.mes[id] = e.target.value; renderEntry(); });
+  $('#mesGrid').addEventListener('input', e => { const id = e.target.dataset.mes; if (!id) return; S.mes[id] = e.target.value; renderEntry(); Colonne.memoriser(); });
+  $('#centrage').addEventListener('input', e => { const k = e.target.dataset.mon; if (!k) return; S.mon[k] = e.target.value; renderDiam(); renderEntry(); Colonne.memoriser(); });
+  $('#centrage').addEventListener('click', e => {
+    const b = e.target.closest('[data-forme]'); if (!b) return;
+    S.mon.forme = b.dataset.forme === 'auto' ? null : +b.dataset.forme; renderDiam(); renderEntry(); Colonne.memoriser();
+  });
+  $('#centrage').addEventListener('click', e => { if (e.target.closest('[data-colonne="ouvrir"]')) Colonne.ouvrir(true); });
   $('#mesGrid').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.mes) { const all = $$('[data-mes]'); const n = all[all.indexOf(e.target) + 1]; (n || $('#framePrice')).focus(); } });
   // Réseau : un seul à la fois, re-clic pour décocher
   $('#netSeg').addEventListener('click', e => {
@@ -1285,6 +1402,7 @@ function bindMain() {
 
 function resetClient() {
   S = blankClient();
+  Colonne.fermer();
   $$('[data-rx]').forEach(i => { i.value = ''; i.classList.remove('invalid'); i.title = ''; });
   $('#framePrice').value = '';
   buildMesures(); buildFrameSeg(); buildNetSeg(); showStep(1);

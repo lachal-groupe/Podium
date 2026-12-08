@@ -6,7 +6,7 @@
 <title>Podium L4C84L</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=bc107f7d15">
+<link rel="stylesheet" href="styles.css?v=48f154c770">
 </head>
 <body>
 <header class="topbar">
@@ -27,6 +27,7 @@
 </header>
 
 <div id="updateBanner" class="banner" hidden></div>
+<div id="colonneDlg" class="col-dlg" hidden></div>
 
 <!-- Étape 1 : saisie -->
 <main id="stepInput" class="entry">
@@ -55,9 +56,12 @@
 
   <section class="panel">
     <div class="panel-h"><h2><span class="step-num">2</span> Mesures</h2>
-      <div class="seg" id="altSeg"><button data-alt="dvo" class="on">DVO</button><button data-alt="cro">CRO</button></div></div>
+      <div class="mes-tools"><div class="seg" id="altSeg"><button data-alt="dvo" class="on">DVO</button><button data-alt="cro">CRO</button></div>
+        <button type="button" class="gear" id="mesGear" title="Réglages des mesures" aria-expanded="false" aria-controls="mesPop">⚙</button>
+        <div class="gear-pop" id="mesPop" hidden></div></div></div>
     <div class="mes" id="mesGrid"></div>
     <div class="verdict" id="fitVerdict"></div>
+    <div class="centrage" id="centrage"></div>
   </section>
 
   <section class="panel frame-panel">
@@ -123,8 +127,9 @@
   </form>
 </div>
 
-<script src="data.enc.js?v=bc107f7d15"></script>
-<script src="app.js?v=bc107f7d15"></script>
-<script src="admin.js?v=bc107f7d15"></script>
+<script src="data.enc.js?v=48f154c770"></script>
+<script src="app.js?v=48f154c770"></script>
+<script src="colonne.js?v=48f154c770"></script>
+<script src="admin.js?v=48f154c770"></script>
 </body>
 </html>

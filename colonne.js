@@ -1,0 +1,272 @@
+/* Podium L4C84L — mesures de la colonne de prise de mesure (IVS Activisu)
+   L'agent colonne range chaque mesure dans le dossier partagé SCAN du magasin : PMS_jjmmaaaahhmm.oma + .jpg.
+   - Une fois par poste : on choisit ce dossier (Chrome le mémorise ; « Autoriser à chaque visite » évite de redemander).
+   - Premier passage d'un dossier client : toutes les photos de mesure s'affichent en carrousel, les plus récentes
+     d'abord ; un clic sur la bonne photo importe la mesure (FIT, centrage, boxing).
+   - Le dossier rouvert dans la journée (changement de verres) reprend les mesures déjà importées ou saisies.
+   Les mesures et les photos restent sur le poste : rien n'est envoyé ailleurs. */
+'use strict';
+const Colonne = (() => {
+  const DB = 'podium-colonne', MEMO = 'podium-mesures-dossiers', JOURS = 5, MAX = 40;
+  const supporte = () => 'showDirectoryPicker' in window;
+
+  /* ---------- dossier SCAN mémorisé (IndexedDB : seul endroit où Chrome garde l'accès à un dossier) ---------- */
+  const idb = mode => new Promise((ok, ko) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => ok(r.result.transaction('kv', mode).objectStore('kv'));
+    r.onerror = () => ko(r.error);
+  });
+  const lire = async k => { const st = await idb('readonly'); return new Promise(ok => { const q = st.get(k); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); };
+  const ecrire = async (k, v) => { const st = await idb('readwrite'); return new Promise(ok => { const q = st.put(v, k); q.onsuccess = q.onerror = () => ok(); }); };
+  async function dossier() { try { return await lire('scan'); } catch (e) { return null; } }
+  async function autorise(h, demander) {
+    const o = { mode: 'read' };
+    try {
+      if (await h.queryPermission(o) === 'granted') return true;
+      return demander ? await h.requestPermission(o) === 'granted' : false;
+    } catch (e) { return false; }
+  }
+
+  /* ---------- lecture des mesures ---------- */
+  const dec = new TextDecoder('windows-1252');
+  function champs(texte) {
+    const f = {};
+    for (const l of texte.split(/\r?\n/)) { const i = l.indexOf('='); if (i > 0) f[l.slice(0, i).trim().toUpperCase()] = l.slice(i + 1).trim(); }
+    return f;
+  }
+  const paire = v => { const [od, og] = String(v || '').split(';').map(x => x.trim()); return { od: od || '', og: og ?? od ?? '' }; };
+  const fr = v => v == null || v === '' ? '' : String(v).replace('.', ',');
+  function heureNom(nom) {
+    const m = /^PMS_(\d{2})(\d{2})(\d{4})(\d{2})(\d{2})/i.exec(nom);
+    return m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null;
+  }
+  async function lister(h) {
+    const out = [];
+    for await (const [nom, e] of h.entries()) {
+      if (e.kind !== 'file' || !/^pms.*\.oma$/i.test(nom)) continue;
+      try {
+        const file = await e.getFile();
+        const f = champs(dec.decode(await file.arrayBuffer()));
+        const quand = heureNom(nom) || new Date(file.lastModified);
+        out.push({ nom, f, quand });
+      } catch (err) {}
+    }
+    out.sort((a, b) => b.quand - a.quand);
+    return out.slice(0, MAX);
+  }
+  // photo : nom donné par la ligne _PICTURE (même dossier), sinon même nom que la mesure en .jpg
+  async function photo(h, m) {
+    const pic = m.f._PICTURE || '';
+    const noms = [];
+    if (pic && !/^https?:/i.test(pic)) noms.push(pic.split(/[\\/]/).pop());
+    noms.push(m.nom.replace(/\.oma$/i, '.jpg'));
+    for (const n of noms) {
+      try { return URL.createObjectURL(await (await h.getFileHandle(n)).getFile()); } catch (e) {}
+    }
+    return '';
+  }
+
+  /* ---------- import dans Podium ---------- */
+  const jour = d => d.toDateString();
+  function libelle(d) {
+    const hier = new Date(); hier.setDate(hier.getDate() - 1);
+    const hm = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (jour(d) === jour(new Date())) return `Aujourd'hui ${hm}`;
+    if (jour(d) === jour(hier)) return `Hier ${hm}`;
+    return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+  }
+  function importer(m) {
+    const f = m.f, dvo = paire(f.BVD), cro = paire(f._ERC_BVD);
+    const alt = { dvo: dvo.od ? { dvod: fr(dvo.od), dvog: fr(dvo.og) } : null, cro: cro.od ? { crod: fr(cro.od), crog: fr(cro.og) } : null };
+    // mesures FIT (le code CVP reste saisi à la main)
+    for (const id of ['dvod', 'dvog', 'crod', 'crog']) delete S.mes[id];
+    S.alt = alt.dvo ? 'dvo' : alt.cro ? 'cro' : S.alt;
+    Object.assign(S.mes, alt[S.alt] || {});
+    if (f.PANTO) S.mes.panto = fr(f.PANTO);
+    if (f.ZTILT) S.mes.galbe = fr(f.ZTILT);
+    if (f._HEADCAPE) S.mes.cap = fr(f._HEADCAPE);
+    // centrage et boxing
+    const vl = paire(f.IPD), vp = paire(f.NPD), ht = paire(f.OCHT);
+    S.mon = {
+      'ecVL.od': fr(vl.od), 'ecVL.og': fr(vl.og), 'ecVP.od': fr(vp.od), 'ecVP.og': fr(vp.og), 'haut.od': fr(ht.od), 'haut.og': fr(ht.og),
+      boxA: fr(f.HBOX), boxB: fr(f.VBOX), pont: fr(f.DBL), typeMonture: f._FRAMETYPE || '',
+    };
+    S.colonne = { ...(S.colonne || {}), etat: 'importee', alt };
+    S.mesSource = { type: 'colonne', fichier: m.nom, label: libelle(m.quand), par: f._SALENAME || '' };
+    buildMesures(); renderEntry(); memoriser();
+    toast(`Mesure de la colonne importée (${libelle(m.quand)})`);
+  }
+
+  /* ---------- mémoire des dossiers du jour (le collaborateur rouvre Podium pour changer de verres) ---------- */
+  const cle = () => S?.ctx?.client ? [S.ctx.magasin || '', S.ctx.client, jour(new Date())].join('|') : null;
+  const memos = () => { try { return JSON.parse(localStorage.getItem(MEMO) || '{}'); } catch (e) { return {}; } };
+  let tMemo = null;
+  function memoriser() {
+    clearTimeout(tMemo);
+    tMemo = setTimeout(() => {
+      const k = cle(); if (!k) return;
+      const all = memos(), lim = Date.now() - JOURS * 864e5;
+      for (const [x, v] of Object.entries(all)) if (!v.t || v.t < lim) delete all[x];
+      all[k] = { t: Date.now(), mes: S.mes, alt: S.alt, mon: S.mon, mesSource: S.mesSource, colonne: S.colonne };
+      try { localStorage.setItem(MEMO, JSON.stringify(all)); } catch (e) {}
+    }, 300);
+  }
+  function nouveauDossier() {
+    const k = cle(), m = k && memos()[k];
+    if (m) {
+      Object.assign(S, { mes: m.mes || S.mes, alt: m.alt || S.alt, mon: m.mon || {}, mesSource: m.mesSource || null, colonne: m.colonne || null });
+      buildMesures(); renderEntry();
+      toast('Mesures de ce dossier reprises');
+      return;
+    }
+    ouvrir(false);
+  }
+
+  /* ---------- suivi (export Google Sheets) ---------- */
+  function stat() {
+    const saisies = visibleMes().filter(m => !m.track && num(S.mes[m.id]) != null && !isDefault(m)).length;
+    const etat = S.colonne?.etat;
+    return {
+      priseMesures: S.mesSource?.type === 'colonne' ? 'Colonne' : saisies ? 'Saisie manuelle' : 'Carton rouge',
+      mesureColonne: etat === 'importee' ? 'Importée' : etat === 'ignoree' ? `Non retenue (${S.colonne.n} proposée${S.colonne.n > 1 ? 's' : ''})`
+        : etat === 'vide' ? 'Aucune mesure trouvée' : etat === 'non-regle' ? 'Dossier SCAN non réglé' : etat === 'refus' ? 'Accès au dossier non autorisé' : etat === 'sans-colonne' ? 'Poste sans colonne' : '',
+    };
+  }
+
+  /* ---------- fenêtre : réglage du dossier, puis carrousel des photos ---------- */
+  let urls = [], liste = [], parCarte = {}, choisie = '';
+  const dlg = () => $('#colonneDlg');
+  function fermer() { const d = dlg(); if (d) { d.hidden = true; d.innerHTML = ''; } urls.forEach(u => u !== choisie && URL.revokeObjectURL(u)); urls = []; liste = []; parCarte = {}; }
+  function cadre(corps) {
+    const d = dlg(); d.hidden = false;
+    d.innerHTML = `<div class="col-box" role="dialog" aria-modal="true" aria-label="Mesures de la colonne">${corps}</div>`;
+    return d;
+  }
+  const etat = (e, n) => { S.colonne = { ...(S.colonne || {}), etat: e, n }; memoriser(); };
+
+  const SANS = 'podium-colonne-poste';
+  async function ouvrir(manuel) {
+    if (!supporte()) { if (manuel) toast('Ce navigateur ne permet pas de lire le dossier des mesures (utilisez Chrome).'); return; }
+    const h = await dossier();
+    if (!manuel && !active()) { etat('sans-colonne'); return; }
+    if (!h) {
+      etat('non-regle');
+      cadre(`<div class="col-top"><div><h3>Mesures de la colonne : réglage du poste</h3>
+          <small>À faire une seule fois sur ce poste.</small></div><button class="col-x" data-col="fermer" title="Plus tard">×</button></div>
+        <div class="col-aide">
+          <p>Choisissez le dossier <b>SCAN</b> où arrivent les mesures de la colonne. Dans la fenêtre qui s'ouvre, collez son chemin dans la barre d'adresse (par exemple <code>\\\\172.16.12.100\\scan</code>), validez puis cliquez sur <b>Sélectionner un dossier</b>.</p>
+          <p>Chrome demande ensuite l'autorisation de lire le dossier : choisissez <b>Autoriser à chaque visite</b> si la question est posée.</p>
+        </div>
+        <div class="col-bot"><button class="btn primary" data-col="choisir">Choisir le dossier SCAN</button><button class="btn" data-col="fermer">Plus tard</button></div>
+        <p class="col-note">Colonne en panne ou absente ? Roue ⚙ du cadre Mesures : « Je n'ai pas de colonne ».</p>`);
+      return;
+    }
+    if (!await autorise(h, false)) {
+      cadre(`<div class="col-top"><div><h3>Mesures de la colonne</h3><small>Dossier « ${esc(h.name)} »</small></div><button class="col-x" data-col="fermer">×</button></div>
+        <div class="col-aide"><p>Chrome demande votre accord pour lire les mesures de la colonne. Choisissez <b>Autoriser à chaque visite</b> : la question ne sera plus posée.</p></div>
+        <div class="col-bot"><button class="btn primary" data-col="autoriser">Afficher les mesures</button><button class="btn" data-col="aucune">Saisie manuelle</button><button class="link" data-col="choisir">Changer de dossier</button></div>`);
+      return;
+    }
+    await carrousel(h, manuel);
+  }
+
+  async function carrousel(h, manuel) {
+    try { liste = await lister(h); }
+    catch (e) { cadre(`<div class="col-top"><div><h3>Dossier des mesures inaccessible</h3><small>${esc(h.name)} : ${esc(e.message)}</small></div><button class="col-x" data-col="fermer">×</button></div>
+      <div class="col-aide"><p>Le dossier SCAN ne répond pas (poste éteint, réseau ?). Saisissez les mesures à la main ou réessayez.</p></div>
+      <div class="col-bot"><button class="btn primary" data-col="reessayer">Réessayer</button><button class="btn" data-col="aucune">Saisie manuelle</button><button class="link" data-col="choisir">Changer de dossier</button></div>`); return; }
+    if (!liste.length) {
+      etat('vide', 0);
+      if (!manuel) { fermer(); toast('Aucune mesure de la colonne dans le dossier SCAN : saisissez les mesures.'); return; }
+      cadre(`<div class="col-top"><div><h3>Aucune mesure dans le dossier</h3><small>Dossier « ${esc(h.name)} »</small></div><button class="col-x" data-col="fermer">×</button></div>
+        <div class="col-aide"><p>Aucune mesure de la colonne n'est arrivée dans ce dossier ces derniers jours.</p></div>
+        <div class="col-bot"><button class="btn" data-col="fermer">Fermer</button><button class="link" data-col="choisir">Changer de dossier</button></div>`);
+      return;
+    }
+    const client = norm(S.ctx?.client || '');
+    cadre(`<div class="col-top"><div><h3>Choisissez la mesure de votre client</h3>
+        <small>${liste.length} mesure${liste.length > 1 ? 's' : ''} · les plus récentes d'abord · dossier « ${esc(h.name)} »</small></div>
+        <button class="col-x" data-col="fermer" title="Fermer">×</button></div>
+      <div class="col-car"><button class="col-nav" data-col="prec" aria-label="Précédentes">‹</button>
+        <div class="col-track">${liste.map((m, i) => {
+          const nom = [m.f.CLIENT, m.f._FNCLIENT].filter(Boolean).join(' ');
+          const meme = client && m.f.CLIENT && client.includes(norm(m.f.CLIENT));
+          return `<button class="col-card${meme ? ' meme' : ''}" data-i="${i}">
+            <div class="col-ph"><span class="col-load">…</span></div>
+            <div class="col-meta"><b>${esc(libelle(m.quand))}</b>${nom ? `<span>${esc(nom)}</span>` : '<span class="muted">Sans nom</span>'}${m.f._SALENAME ? `<em>Mesure prise par ${esc(m.f._SALENAME)}</em>` : ''}${meme ? '<i>Même nom que le dossier</i>' : ''}</div></button>`;
+        }).join('')}</div>
+        <button class="col-nav" data-col="suiv" aria-label="Plus anciennes">›</button></div>
+      <div class="col-bot"><button class="btn" data-col="aucune">Aucune de ces mesures : saisie manuelle</button><button class="link" data-col="choisir">Changer de dossier SCAN</button></div>`);
+    // photos chargées après l'affichage, dans l'ordre (les plus récentes d'abord)
+    for (const [i, m] of liste.entries()) {
+      const u = await photo(h, m); const ph = $(`.col-card[data-i="${i}"] .col-ph`, dlg()); if (!ph) return;
+      if (u) { urls.push(u); parCarte[i] = u; ph.innerHTML = `<img src="${u}" alt="">`; } else { ph.classList.add('sans'); ph.innerHTML = resume(m.f); }
+    }
+  }
+  // carte sans photo : les mesures elles-mêmes permettent de reconnaître le client
+  function resume(f) {
+    const pr = (v, u = '') => { const x = paire(v); return x.od ? `${fr(x.od)}${x.og !== x.od ? ' / ' + fr(x.og) : ''}${u}` : '—'; };
+    const l = [['DVO', pr(f.BVD)], ['Écart VL', pr(f.IPD)], ['Hauteur', pr(f.OCHT)], ['Panto · galbe', [f.PANTO, f.ZTILT].map(v => v ? fr(v) + '°' : '—').join(' · ')],
+      ['Monture A · B · D', [f.HBOX, f.VBOX, f.DBL].map(v => v ? fr(v) : '—').join(' · ')]];
+    return `<div class="col-sum"><small>Photo absente : mesures</small>${l.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
+  }
+  const norm = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+
+  async function choisirDossier() {
+    try {
+      const h = await window.showDirectoryPicker({ id: 'podium-scan', mode: 'read' });
+      await ecrire('scan', h);
+      toast(`Dossier des mesures enregistré sur ce poste : « ${h.name} »`);
+      await carrousel(h, true);
+    } catch (e) { if (e.name !== 'AbortError') toast('Dossier non enregistré : ' + e.message); }
+  }
+
+  document.addEventListener('click', async e => {
+    if (!e.target.closest('#colonneDlg')) return;
+    const card = e.target.closest('.col-card');
+    if (card) {
+      const m = liste[+card.dataset.i], u = parCarte[card.dataset.i] || '';
+      if (choisie && choisie !== u) URL.revokeObjectURL(choisie);
+      choisie = u; fermer(); if (m) importer(m); return;
+    }
+    const a = e.target.closest('[data-col]')?.dataset.col; if (!a) return;
+    if (a === 'choisir') return choisirDossier();
+    if (a === 'autoriser' || a === 'reessayer') { const h = await dossier(); if (h && await autorise(h, true)) return carrousel(h, true); etat('refus'); return toast('Accès au dossier non autorisé : saisissez les mesures à la main.'); }
+    if (a === 'prec' || a === 'suiv') { const t = $('.col-track', dlg()); t.scrollBy({ left: (a === 'suiv' ? 1 : -1) * t.clientWidth * 0.8, behavior: 'smooth' }); return; }
+    if (a === 'aucune' || a === 'fermer') {
+      if (S.colonne?.etat !== 'importee' && S.mesSource?.type !== 'colonne' && liste.length) etat('ignoree', liste.length);
+      fermer();
+    }
+  });
+  /* ---------- roue ⚙ du cadre Mesures : poste sans colonne (panne…), dossier SCAN ---------- */
+  const active = () => localStorage.getItem(SANS) !== 'aucune';
+  async function reglages() {
+    const pop = $('#mesPop'), h = await dossier();
+    pop.innerHTML = `<label class="gp-row"><input type="checkbox" id="sansCol" ${active() ? '' : 'checked'}> <span><b>Je n'ai pas de colonne</b><small>Colonne en panne ou absente : Podium ne propose plus les photos de mesure sur ce poste.</small></span></label>
+      <div class="gp-row gp-dir"><span><small>Dossier des mesures</small><b>${h ? esc(h.name) : 'non réglé'}</b></span>
+        <button class="link" data-gear="dossier" ${active() && supporte() ? '' : 'disabled'}>${h ? 'Changer' : 'Choisir'}</button></div>`;
+  }
+  function ouvrirReglages(v) {
+    const pop = $('#mesPop'), g = $('#mesGear'); if (!pop) return;
+    pop.hidden = !v; g.setAttribute('aria-expanded', v); g.classList.toggle('on', v);
+    if (v) reglages();
+  }
+  document.addEventListener('click', e => {
+    if (e.target.closest('#mesGear')) return ouvrirReglages($('#mesPop').hidden);
+    if (e.target.closest('[data-gear="dossier"]')) { ouvrirReglages(false); return choisirDossier(); }
+    if (e.target.isConnected && !e.target.closest('#mesPop')) ouvrirReglages(false);
+  });
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'sansCol') return;
+    if (e.target.checked) { localStorage.setItem(SANS, 'aucune'); if (S.mesSource?.type !== 'colonne') etat('sans-colonne'); fermer(); toast('Poste sans colonne : saisie manuelle des mesures.'); }
+    else { localStorage.removeItem(SANS); if (S.colonne?.etat === 'sans-colonne') S.colonne = null; toast('Colonne réactivée : les photos de mesure seront proposées à l’ouverture des dossiers.'); }
+    const b = $('[data-gear="dossier"]'); if (b) b.disabled = !active() || !supporte();
+    renderColSrc();
+  });
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; ouvrirReglages(false); if (dlg() && !dlg().hidden) $('[data-col="fermer"]', dlg())?.click(); });
+
+  // photo de la mesure retenue (session en cours) : affichée près des formes types pour comparer
+  const photoChoisie = () => S.mesSource?.type === 'colonne' ? choisie : '';
+  return { ouvrir, fermer, nouveauDossier, memoriser, stat, active, photoChoisie };
+})();
