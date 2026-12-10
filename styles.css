@@ -82,14 +82,15 @@ input,select,textarea{font:inherit;color:inherit}
 .mfield .mlabel{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;color:var(--ink-3);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
 .mfield input{font-size:17px;padding:10px 8px}
 .mstate{font-size:11px;font-weight:700;text-align:center;border-radius:999px;padding:3px 0;background:var(--surface-2);color:var(--ink-3)}
-.mstate.fit{background:var(--fit-soft);color:#13845b}
-.mstate.useless{background:var(--useless-soft);color:#c13246}
+.mstate.fit{background:var(--useless-soft);color:#c13246}
+.mstate.useless{background:var(--fit-soft);color:#13845b}
 .mstate.err{background:var(--err-soft);color:#b8721a}
 .mstate.track{background:#ede7ff;color:#5b34c2}
-.mes input.fit{border-color:var(--fit)}.mes input.useless{border-color:var(--useless)}.mes input.err{border-color:var(--err)}.mes input.track{border-color:#8a6cf0}
+.mes input.fit{border-color:var(--useless)}.mes input.useless{border-color:var(--fit)}.mes input.err{border-color:var(--err)}.mes input.track{border-color:#8a6cf0}
 .verdict{margin-top:14px;border-radius:var(--radius-s);padding:10px 12px;font-size:13px;font-weight:600;display:flex;gap:8px;align-items:center;background:var(--surface-2);color:var(--ink-3)}
-.verdict.fit{background:var(--fit-soft);color:#13845b}
-.verdict.useless{background:var(--useless-soft);color:#c13246}
+/* mesures : rouge quand elles sortent du standard (FIT recommandé), vert quand elles sont standard */
+.verdict.fit{background:var(--useless-soft);color:#c13246}
+.verdict.useless{background:var(--fit-soft);color:#13845b}
 .verdict.err{background:var(--err-soft);color:#a56313}
 .verdict.track{background:#ede7ff;color:#5b34c2}
 .verdict .ico{font-size:16px}
