@@ -599,6 +599,7 @@ const COTES = [{ id: 'boxA', name: 'Cote A' }, { id: 'boxB', name: 'Cote B' }, {
 // Épaisseur mini au bord du Précalibrage (¹⁄₁₀ mm) : 8 en cerclée (métal, plastique), 18 en nylor ou percée.
 // Proposée par Podium, surlignée tant que le collaborateur ne l'a pas validée (bouton « Valider » ou saisie de sa main).
 const epDefaut = () => ['nylor', 'percee'].includes(S.frame.type) ? '18' : '8';
+const epAValider = () => S.opts.precal && !epOk();
 const epOk = () => S.mon.epEtat === 'valide' || (S.mon.epEtat === 'saisi' && num(S.mon.epBord) > 0);
 function syncEp() {
   if (S.mon.epEtat === 'saisi' && num(S.mon.epBord) > 0) return; // saisie du collaborateur : on n'y touche plus
@@ -608,8 +609,8 @@ function syncEp() {
 function renderEp() {
   const i = $('[data-mon="epBord"]'); if (!i) return;
   if (document.activeElement !== i) i.value = S.mon.epBord ?? '';
-  i.closest('label').classList.toggle('averif', !epOk());
-  const b = $('[data-ep="ok"]'); if (b) b.hidden = epOk();
+  i.closest('label').classList.toggle('averif', epAValider());
+  const b = $('[data-ep="ok"]'); if (b) b.hidden = !epAValider();
 }
 function buildCentrage() {
   const box = $('#centrage'); if (!box) return;
@@ -619,7 +620,7 @@ function buildCentrage() {
     <div class="ctr-grid"><span></span>${CENTRAGE.map(c => `<label>${esc(c.name)}</label>`).join('')}
       ${['od', 'og'].map(e => `<span class="eye">${eyeName(e)}</span>${CENTRAGE.map(c => inp(c.id + '.' + e)).join('')}`).join('')}</div>
     <div class="ctr-info"><span>Monture</span>${COTES.map(c => `<label>${esc(c.name)} ${inp(c.id)}</label>`).join('')}
-      <label class="ep${epOk() ? '' : ' averif'}" title="Épaisseur mini au bord (Précalibrage MyEasyOptic) : 8 pour une monture cerclée métal ou plastique, 18 pour une nylor ou une percée. À valider, ou à corriger.">Ép. mini bord ${inp('epBord')}<small>¹⁄₁₀ mm</small></label><button type="button" class="ep-ok" data-ep="ok"${epOk() ? ' hidden' : ''}>Valider</button>
+      <label class="ep${epAValider() ? ' averif' : ''}" title="Épaisseur mini au bord (Précalibrage MyEasyOptic) : 8 pour une monture cerclée métal ou plastique, 18 pour une nylor ou une percée. À valider (ou corriger) quand l'option Précal est retenue.">Ép. mini bord ${inp('epBord')}<small>¹⁄₁₀ mm</small></label><button type="button" class="ep-ok" data-ep="ok"${epAValider() ? '' : ' hidden'}>Valider</button>
       <span id="ctrDiam"></span></div>
     <div class="ctr-formes" id="ctrFormes"></div>`;
   renderColSrc(); renderDiam();
@@ -1021,7 +1022,8 @@ function meoMesures() {
 function sendToMeo() {
   const o = current.find(x => x.key === S.selected);
   if (!o || !meo || meo.closed) return toast("MyEasyOptic n'est plus ouvert : relancez le bouton « → Podium » depuis le devis.");
-  if (!epOk()) return validerEp();
+  const avecPrecal = !!(S.opts.precal || o.precal);
+  if (avecPrecal && !epOk()) return validerEp(); // épaisseur au bord : seulement si l'option Précal est retenue
   const l = meoLabels(o);
   // suppléments à cocher dans MyEasyOptic après le choix du diamètre : Précal, couleur de teinte Transitions
   const supps = [], both = ['od', 'og'];
@@ -1032,6 +1034,7 @@ function sendToMeo() {
   if (prisms.length) supps.push({ code: cfg.supplements.prismCode || '550', lib: 'Prisme standard', name: `Prisme standard ${prisms.map(eyeName).join('/')}`, eyes: prisms });
   logStat(o, l);
   const msg = { type: 'podium-verres', v: 3, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal, ...meoMesures() };
+  if (!avecPrecal) msg.boxing = null; // sans Précal : on ne remplit pas l'onglet Précalibrage
   // photo de la mesure de la colonne : transmise d'onglet à onglet (fiche client MyEasyOptic), jamais à un serveur
   const w = meo;
   Colonne.photoFichier().then(photo => { if (photo) msg.photo = photo; w.postMessage(msg, MEO_ORIGIN); }).catch(() => w.postMessage(msg, MEO_ORIGIN));
@@ -1183,7 +1186,7 @@ function showStep(n) {
   S.step = n;
   $('#stepInput').hidden = n !== 1;
   $('#stepPodium').hidden = n !== 2;
-  if (n === 1) renderEntry();
+  if (n === 1) { renderEntry(); renderEp(); }
   else { S.pos = 0; renderRecap(); renderFilters(); renderPodium(); setCollapsed(false); }
   if (n !== 2) clearTimeout(ctrlTimer);
   window.scrollTo(0, 0);
