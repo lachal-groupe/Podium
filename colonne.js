@@ -268,5 +268,17 @@ const Colonne = (() => {
 
   // photo de la mesure retenue (session en cours) : affichée près des formes types pour comparer
   const photoChoisie = () => S.mesSource?.type === 'colonne' ? choisie : '';
-  return { ouvrir, fermer, nouveauDossier, memoriser, stat, active, photoChoisie };
+  // photo en fichier (Blob) pour la fiche client MyEasyOptic
+  async function photoFichier() {
+    if (S.mesSource?.type !== 'colonne') return null;
+    let u = photoChoisie();
+    if (!u) { // dossier rouvert : la photo est relue dans le dossier SCAN (même nom que la mesure)
+      const h = await dossier(); if (!h || !await autorise(h, false)) return null;
+      u = await photo(h, { nom: S.mesSource.fichier, f: {} }); if (!u) return null;
+      choisie = u;
+    }
+    const blob = await (await fetch(u)).blob();
+    return { blob, nom: (S.mesSource.fichier || 'mesure').replace(/\.oma$/i, '.jpg'), type: blob.type || 'image/jpeg' };
+  }
+  return { ouvrir, fermer, nouveauDossier, memoriser, stat, active, photoChoisie, photoFichier };
 })();

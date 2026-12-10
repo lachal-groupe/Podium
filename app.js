@@ -934,7 +934,7 @@ window.addEventListener('message', e => {
   fromMeo(e.data);
 });
 // Version minimale de l'extension MyEasyOptic : une ancienne version est signalée sur le poste
-const EXT_MIN = '1.15.0';
+const EXT_MIN = '1.16.0';
 const verNum = v => String(v || '0').split('.').reduce((t, x) => t * 1000 + (+x || 0), 0);
 function checkExtension(v) {
   if (verNum(v) >= verNum(EXT_MIN)) return;
@@ -988,7 +988,14 @@ function meoMesures() {
   const mesures = { dvo: v('dvod') || v('dvog'), dvod: v('dvod'), dvog: v('dvog'), crod: v('crod'), crog: v('crog'), inclinaison: v('panto'), galbe: v('galbe'), cap: cap != null && cap !== 0 ? v('cap') : '' };
   const has = Object.values(mesures).some(Boolean);
   const cvp = String(S.mes.cvp ?? '').trim();
-  return { mesures: has ? mesures : null, cvp };
+  // centrage (écarts VL / VP, hauteurs) et Précalibrage (boxing, forme type) : l'extension ne remplit que les champs vides
+  const f = k => { const n = num(S.mon[k]); return n != null && n > 0 ? String(Math.round(n * 10) / 10).replace('.', ',') : ''; };
+  const eye = e => ({ ecVL: f('ecVL.' + e), ecVP: f('ecVP.' + e), haut: f('haut.' + e) });
+  const centrage = { od: eye('od'), og: eye('og') };
+  const hasC = ['od', 'og'].some(e => Object.values(centrage[e]).some(Boolean));
+  const E = boxingE();
+  const precal = f('boxA') && f('boxB') ? { A: f('boxA'), B: f('boxB'), D: f('pont'), E: E ? String(E).replace('.', ',') : '', forme: String(formeCourante().n) } : null;
+  return { mesures: has ? mesures : null, cvp, centrage: hasC ? centrage : null, boxing: precal };
 }
 
 function sendToMeo() {
@@ -1003,7 +1010,10 @@ function sendToMeo() {
   const prisms = o.classA ? [] : prismEyes();
   if (prisms.length) supps.push({ code: cfg.supplements.prismCode || '550', lib: 'Prisme standard', name: `Prisme standard ${prisms.map(eyeName).join('/')}`, eyes: prisms });
   logStat(o, l);
-  meo.postMessage({ type: 'podium-verres', v: 2, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal, ...meoMesures() }, MEO_ORIGIN);
+  const msg = { type: 'podium-verres', v: 3, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal, ...meoMesures() };
+  // photo de la mesure de la colonne : transmise d'onglet à onglet (fiche client MyEasyOptic), jamais à un serveur
+  const w = meo;
+  Colonne.photoFichier().then(photo => { if (photo) msg.photo = photo; w.postMessage(msg, MEO_ORIGIN); }).catch(() => w.postMessage(msg, MEO_ORIGIN));
   try { meo.focus(); } catch (e) {}
   // Podium a été ouvert par MyEasyOptic : on referme l'onglet (sans effet si Podium a été ouvert à la main)
   setTimeout(() => window.close(), 600);
