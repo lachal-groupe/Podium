@@ -117,8 +117,8 @@ const Colonne = (() => {
     if (m) {
       Object.assign(S, { mes: m.mes || S.mes, alt: m.alt || S.alt, mon: m.mon || {}, mesSource: m.mesSource || null, colonne: m.colonne || null });
       buildMesures(); renderEntry();
-      toast('Mesures de ce dossier reprises');
-      return;
+      // mesure de la colonne déjà importée : on la reprend ; sinon le carrousel s'ouvre (mesure prise depuis, fenêtre fermée trop vite…)
+      if (S.mesSource?.type === 'colonne') { toast('Mesures de ce dossier reprises'); return; }
     }
     ouvrir(false);
   }

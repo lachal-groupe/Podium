@@ -595,13 +595,31 @@ function buildMesures() {
 // Centrage et monture (colonne ou saisie) : servent au Précalibrage MyEasyOptic et au diamètre minimum
 const CENTRAGE = [{ id: 'ecVL', name: 'Écart VL' }, { id: 'ecVP', name: 'Écart VP' }, { id: 'haut', name: 'Hauteur' }];
 const COTES = [{ id: 'boxA', name: 'Cote A' }, { id: 'boxB', name: 'Cote B' }, { id: 'pont', name: 'Cote D' }];
+// Épaisseur mini au bord du Précalibrage (¹⁄₁₀ mm) : 8 en cerclée (métal, plastique), 18 en nylor ou percée.
+// Proposée par Podium, surlignée tant que le collaborateur ne l'a pas validée (bouton « Valider » ou saisie de sa main).
+const epDefaut = () => ['nylor', 'percee'].includes(S.frame.type) ? '18' : '8';
+const epOk = () => S.mon.epEtat === 'valide' || (S.mon.epEtat === 'saisi' && num(S.mon.epBord) > 0);
+function syncEp() {
+  if (S.mon.epEtat === 'saisi' && num(S.mon.epBord) > 0) return; // saisie du collaborateur : on n'y touche plus
+  const d = epDefaut();
+  if (S.mon.epBord !== d || !S.mon.epEtat || S.mon.epEtat === 'saisi') { S.mon.epBord = d; S.mon.epEtat = 'auto'; }
+}
+function renderEp() {
+  const i = $('[data-mon="epBord"]'); if (!i) return;
+  if (document.activeElement !== i) i.value = S.mon.epBord ?? '';
+  i.closest('label').classList.toggle('averif', !epOk());
+  const b = $('[data-ep="ok"]'); if (b) b.hidden = epOk();
+}
 function buildCentrage() {
   const box = $('#centrage'); if (!box) return;
+  syncEp();
   const inp = k => `<input data-mon="${k}" inputmode="decimal" placeholder="—" value="${esc(S.mon[k] ?? '')}">`;
   box.innerHTML = `<div class="ctr-h"><span class="mlabel">Centrage (mm)</span><span id="colSrc"></span></div>
     <div class="ctr-grid"><span></span>${CENTRAGE.map(c => `<label>${esc(c.name)}</label>`).join('')}
       ${['od', 'og'].map(e => `<span class="eye">${eyeName(e)}</span>${CENTRAGE.map(c => inp(c.id + '.' + e)).join('')}`).join('')}</div>
-    <div class="ctr-info"><span>Monture</span>${COTES.map(c => `<label>${esc(c.name)} ${inp(c.id)}</label>`).join('')}<span id="ctrDiam"></span></div>
+    <div class="ctr-info"><span>Monture</span>${COTES.map(c => `<label>${esc(c.name)} ${inp(c.id)}</label>`).join('')}
+      <label class="ep${epOk() ? '' : ' averif'}" title="Épaisseur mini au bord (Précalibrage MyEasyOptic) : 8 pour une monture cerclée métal ou plastique, 18 pour une nylor ou une percée. À valider, ou à corriger.">Ép. mini bord ${inp('epBord')}<small>¹⁄₁₀ mm</small></label><button type="button" class="ep-ok" data-ep="ok"${epOk() ? ' hidden' : ''}>Valider</button>
+      <span id="ctrDiam"></span></div>
     <div class="ctr-formes" id="ctrFormes"></div>`;
   renderColSrc(); renderDiam();
 }
@@ -994,13 +1012,15 @@ function meoMesures() {
   const centrage = { od: eye('od'), og: eye('og') };
   const hasC = ['od', 'og'].some(e => Object.values(centrage[e]).some(Boolean));
   const E = boxingE();
-  const precal = f('boxA') && f('boxB') ? { A: f('boxA'), B: f('boxB'), D: f('pont'), E: E ? String(E).replace('.', ',') : '', forme: String(formeCourante().n) } : null;
+  const ep = epOk() ? f('epBord') : '';
+  const precal = f('boxA') && f('boxB') ? { A: f('boxA'), B: f('boxB'), D: f('pont'), E: E ? String(E).replace('.', ',') : '', forme: String(formeCourante().n), epBord: ep } : ep ? { epBord: ep } : null;
   return { mesures: has ? mesures : null, cvp, centrage: hasC ? centrage : null, boxing: precal };
 }
 
 function sendToMeo() {
   const o = current.find(x => x.key === S.selected);
   if (!o || !meo || meo.closed) return toast("MyEasyOptic n'est plus ouvert : relancez le bouton « → Podium » depuis le devis.");
+  if (!epOk()) return validerEp();
   const l = meoLabels(o);
   // suppléments à cocher dans MyEasyOptic après le choix du diamètre : Précal, couleur de teinte Transitions
   const supps = [], both = ['od', 'og'];
@@ -1018,6 +1038,23 @@ function sendToMeo() {
   // Podium a été ouvert par MyEasyOptic : on referme l'onglet (sans effet si Podium a été ouvert à la main)
   setTimeout(() => window.close(), 600);
   toast(`Envoyé : ${l.od.lab}${l.og.lab !== l.od.lab ? ' / ' + l.og.lab : ''}${supps.length ? ' + ' + supps.map(s => s.name).join(', ') : ''}`);
+}
+
+// Épaisseur mini au bord pas encore validée : le collaborateur la confirme (ou la corrige) avant l'envoi
+function validerEp() {
+  syncEp();
+  openModal(`<div class="ep-dlg modal-pad"><h3>Épaisseur mini au bord à valider</h3>
+    <p>Monture <b>${esc(frameDef()?.name || '')}</b> : Podium propose <b>${esc(S.mon.epBord)}</b> ¹⁄₁₀ mm pour le Précalibrage MyEasyOptic (8 en cerclée métal ou plastique, 18 en nylor ou percée). Vérifiez, corrigez si besoin, puis validez.</p>
+    <label class="ep averif">Épaisseur mini au bord <input id="epDlg" inputmode="decimal" value="${esc(S.mon.epBord)}"> <small>¹⁄₁₀ mm</small></label>
+    <div class="ep-bot"><button class="btn primary" id="epDlgOk">Valider et envoyer dans MyEasyOptic →</button></div></div>`);
+  const i = $('#epDlg'); i.focus(); i.select();
+  const go = () => {
+    const v = i.value.trim(); if (!(num(v) > 0)) return toast("Indiquez l'épaisseur mini au bord.");
+    S.mon.epEtat = v === S.mon.epBord ? 'valide' : 'saisi'; S.mon.epBord = v;
+    closeModal(); renderEp(); Colonne.memoriser(); sendToMeo();
+  };
+  $('#epDlgOk').onclick = go;
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
 }
 
 // Suivi d'utilisation (Google Sheets via Apps Script, adresse dans Paramètres › Magasins & suivi)
@@ -1305,7 +1342,13 @@ function bindMain() {
     buildMesures(); renderEntry(); Colonne.memoriser();
   });
   $('#mesGrid').addEventListener('input', e => { const id = e.target.dataset.mes; if (!id) return; S.mes[id] = e.target.value; renderEntry(); Colonne.memoriser(); });
-  $('#centrage').addEventListener('input', e => { const k = e.target.dataset.mon; if (!k) return; S.mon[k] = e.target.value; renderDiam(); renderEntry(); Colonne.memoriser(); });
+  $('#centrage').addEventListener('input', e => {
+    const k = e.target.dataset.mon; if (!k) return; S.mon[k] = e.target.value;
+    if (k === 'epBord') { S.mon.epEtat = 'saisi'; renderEp(); Colonne.memoriser(); return; } // corrigée de sa main : vaut validation
+    renderDiam(); renderEntry(); Colonne.memoriser();
+  });
+  $('#centrage').addEventListener('focusout', e => { if (e.target.dataset?.mon === 'epBord' && !(num(S.mon.epBord) > 0)) { syncEp(); renderEp(); } });
+  $('#centrage').addEventListener('click', e => { if (!e.target.closest('[data-ep="ok"]')) return; S.mon.epEtat = 'valide'; renderEp(); Colonne.memoriser(); });
   $('#centrage').addEventListener('click', e => {
     const b = e.target.closest('[data-forme]'); if (!b) return;
     S.mon.forme = b.dataset.forme === 'auto' ? null : +b.dataset.forme; renderDiam(); renderEntry(); Colonne.memoriser();
@@ -1323,7 +1366,7 @@ function bindMain() {
   $('#frameSeg').addEventListener('click', e => {
     const b = e.target.closest('[data-frame]'); if (!b) return;
     S.frame.type = b.dataset.frame;
-    const m = cfg.materials.find(x => x.id === S.material);
+    syncEp(); renderEp(); Colonne.memoriser();
     renderEntry();
   });
   $('#framePrice').addEventListener('input', e => { S.frame.price = e.target.value; renderEntry(); });
