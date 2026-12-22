@@ -41,17 +41,23 @@ const Colonne = (() => {
     const m = /^PMS_(\d{2})(\d{2})(\d{4})(\d{2})(\d{2})/i.exec(nom);
     return m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null;
   }
+  // La date est dans le nom des fichiers : on trie sans rien ouvrir, puis on ne lit que les MAX mesures les plus récentes,
+  // plusieurs à la fois (réseau lent : lire tout le dossier SCAN prenait une dizaine de secondes).
   async function lister(h) {
-    const out = [];
+    const noms = [], sansDate = [];
     for await (const [nom, e] of h.entries()) {
       if (e.kind !== 'file' || !/^pms.*\.oma$/i.test(nom)) continue;
-      try {
-        const file = await e.getFile();
-        const f = champs(dec.decode(await file.arrayBuffer()));
-        const quand = heureNom(nom) || new Date(file.lastModified);
-        out.push({ nom, f, quand });
-      } catch (err) {}
+      const quand = heureNom(nom);
+      (quand ? noms : sansDate).push({ nom, e, quand });
     }
+    noms.sort((a, b) => b.quand - a.quand);
+    const file = [...noms.slice(0, MAX), ...sansDate], out = [];
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      for (let x; (x = file.shift());) try {
+        const f = await x.e.getFile();
+        out.push({ nom: x.nom, f: champs(dec.decode(await f.arrayBuffer())), quand: x.quand || new Date(f.lastModified) });
+      } catch (err) {}
+    }));
     out.sort((a, b) => b.quand - a.quand);
     return out.slice(0, MAX);
   }
@@ -135,9 +141,9 @@ const Colonne = (() => {
   }
 
   /* ---------- fenêtre : réglage du dossier, puis carrousel des photos ---------- */
-  let urls = [], liste = [], parCarte = {}, choisie = '';
+  let urls = [], liste = [], parCarte = {}, choisie = '', tour = 0; // tour : change à chaque fermeture, une lecture en cours est alors abandonnée
   const dlg = () => $('#colonneDlg');
-  function fermer() { const d = dlg(); if (d) { d.hidden = true; d.innerHTML = ''; } urls.forEach(u => u !== choisie && URL.revokeObjectURL(u)); urls = []; liste = []; parCarte = {}; }
+  function fermer() { tour++; const d = dlg(); if (d) { d.hidden = true; d.innerHTML = ''; } urls.forEach(u => u !== choisie && URL.revokeObjectURL(u)); urls = []; liste = []; parCarte = {}; }
   function cadre(corps) {
     const d = dlg(); d.hidden = false;
     d.innerHTML = `<div class="col-box" role="dialog" aria-modal="true" aria-label="Mesures de la colonne">${corps}</div>`;
@@ -171,9 +177,33 @@ const Colonne = (() => {
     await carrousel(h, manuel);
   }
 
+  // attente pendant la lecture du dossier SCAN : la règle et les flèches tournent, le picto du centre change à chaque quart de tour
+  const oeil = k => `<path d="M${-44 * k} 0C${-24 * k} ${-34 * k} ${24 * k} ${-34 * k} ${44 * k} 0C${24 * k} ${34 * k} ${-24 * k} ${34 * k} ${-44 * k} 0Z"/>`;
+  const pupille = (r, p) => `<circle r="${r}"/><circle class="pl" r="${p}"/><circle class="rf" cx="${p * .45}" cy="${-p * .45}" r="${p * .36}"/>`;
+  const COINS = '<path d="M-40 -24V-36H-28M28 -36H40V-24M40 24V36H28M-28 36H-40V24"/>';
+  const PICTOS = [
+    oeil(1) + pupille(17, 9),
+    COINS + oeil(.86) + pupille(14, 7.5),
+    '<circle r="32"/><path d="M0 -39V-25M0 25V39M-39 0H-25M25 0H39"/>' + oeil(.46) + '<circle class="pl" r="6"/>',
+    oeil(1) + '<circle r="18"/><path d="M-8 0L-2 6.5L8.5 -6"/>',
+    '<rect x="-39" y="-36" width="78" height="56" rx="5"/><path d="M-39 10H39M-7 20L-10 34M7 20L10 34M-19 35H19"/><g transform="translate(0,-13)">' + oeil(.58) + '<circle r="8.5"/><circle class="pl" r="3.6"/></g>',
+    COINS + oeil(.8) + pupille(13, 7) + '<path d="M0 -40V-33M0 33V40"/>'];
+  function attente() {
+    cadre(`<div class="col-att" role="status"><svg viewBox="-90 -90 180 180" aria-hidden="true">
+        <g class="att-regle"><path d="M-42 57V72H42V57M-28 72V63M-14 72V63M0 72V63M14 72V63M28 72V63"/><path d="M-70 -14V-42M-78 -34L-70 -42L-62 -34M-70 14V42M-78 34L-70 42L-62 34"/></g>
+        ${PICTOS.map((p, i) => `<g class="att-oeil" style="animation-delay:${(i * .9 - 5.4).toFixed(1)}s">${p}</g>`).join('')}</svg>
+      <p>Importation des mesures depuis la colonne en cours<span class="att-pt"><i>.</i><i>.</i><i>.</i></span></p>
+      <button class="link" data-col="fermer">Saisie manuelle</button></div>`);
+  }
+  // photo lue et décodée (4 s au plus) : les premières tuiles s'affichent avec leur photo
+  const prete = u => Promise.race([(async () => { const i = new Image(); i.src = u; try { await i.decode(); } catch (e) {} })(), new Promise(ok => setTimeout(ok, 4000))]);
+
   async function carrousel(h, manuel) {
-    try { liste = await lister(h); }
-    catch (e) { cadre(`<div class="col-top"><div><h3>Dossier des mesures inaccessible</h3><small>${esc(h.name)} : ${esc(e.message)}</small></div><button class="col-x" data-col="fermer">×</button></div>
+    fermer(); const moi = tour;
+    attente();
+    let lues;
+    try { lues = await lister(h); if (moi !== tour) return; liste = lues; }
+    catch (e) { if (moi !== tour) return; cadre(`<div class="col-top"><div><h3>Dossier des mesures inaccessible</h3><small>${esc(h.name)} : ${esc(e.message)}</small></div><button class="col-x" data-col="fermer">×</button></div>
       <div class="col-aide"><p>Le dossier SCAN ne répond pas (poste éteint, réseau ?). Saisissez les mesures à la main ou réessayez.</p></div>
       <div class="col-bot"><button class="btn primary" data-col="reessayer">Réessayer</button><button class="btn" data-col="aucune">Saisie manuelle</button><button class="link" data-col="choisir">Changer de dossier</button></div>`); return; }
     if (!liste.length) {
@@ -184,6 +214,9 @@ const Colonne = (() => {
         <div class="col-bot"><button class="btn" data-col="fermer">Fermer</button><button class="link" data-col="choisir">Changer de dossier</button></div>`);
       return;
     }
+    const AVANT = 4, vues = {};
+    await Promise.all(liste.slice(0, AVANT).map(async (m, i) => { const u = await photo(h, m); vues[i] = u; if (u) await prete(u); }));
+    if (moi !== tour) { Object.values(vues).forEach(u => u && URL.revokeObjectURL(u)); return; }
     const client = norm(S.ctx?.client || '');
     cadre(`<div class="col-top"><div><h3>Choisissez la mesure de votre client</h3>
         <small>${liste.length} mesure${liste.length > 1 ? 's' : ''} · les plus récentes d'abord · dossier « ${esc(h.name)} »</small></div>
@@ -199,8 +232,9 @@ const Colonne = (() => {
         <button class="col-nav" data-col="suiv" aria-label="Plus anciennes">›</button></div>
       <div class="col-bot"><button class="btn" data-col="aucune">Aucune de ces mesures : saisie manuelle</button><button class="link" data-col="choisir">Changer de dossier SCAN</button></div>`);
     // photos chargées après l'affichage, dans l'ordre (les plus récentes d'abord)
-    for (const [i, m] of liste.entries()) {
-      const u = await photo(h, m); const ph = $(`.col-card[data-i="${i}"] .col-ph`, dlg()); if (!ph) return;
+    for (const [i, m] of lues.entries()) {
+      const u = i in vues ? vues[i] : await photo(h, m); if (moi !== tour) { if (u && !urls.includes(u)) URL.revokeObjectURL(u); return; }
+      const ph = $(`.col-card[data-i="${i}"] .col-ph`, dlg()); if (!ph) return;
       if (u) { urls.push(u); parCarte[i] = u; ph.innerHTML = `<img src="${u}" alt="">`; } else { ph.classList.add('sans'); ph.innerHTML = resume(m.f); }
     }
   }

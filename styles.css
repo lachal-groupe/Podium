@@ -525,3 +525,16 @@ body[data-profile="user"] #btnAdmin{opacity:.5}
 .ep-dlg .ep{display:inline-flex;align-items:center;gap:8px;font-weight:600;margin:6px 0 18px}
 .ep-dlg .ep input{width:64px;font-size:16px;font-weight:700;text-align:center;border:0;border-bottom:2px dashed #e0a800;border-radius:6px 6px 0 0;padding:4px}
 .ep-bot{display:flex;justify-content:flex-end}
+/* Attente pendant la lecture du dossier SCAN */
+.col-box:has(.col-att){width:min(400px,100%)}
+.col-att{text-align:center;padding:4px 4px 0}
+.col-att svg{width:220px;height:220px;display:block;margin:0 auto 12px;fill:none;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
+.col-att p{margin:0 0 14px;font-size:17px;font-weight:600;line-height:1.35}
+.att-regle{stroke:#7aa5f0;animation:attTour 3.6s infinite}
+.att-oeil{stroke:#f2ae72;opacity:0;animation:attOeil 5.4s linear infinite}
+.att-oeil .pl{fill:#f2ae72;stroke:none}.att-oeil .rf{fill:#fff;stroke:none}
+.att-pt i{font-style:normal;animation:attPt 1.2s steps(1) infinite}
+.att-pt i:nth-child(1){animation-delay:-.9s}.att-pt i:nth-child(2){animation-delay:-.6s}.att-pt i:nth-child(3){animation-delay:-.3s}
+@keyframes attTour{0%,11.25%{transform:rotate(0);animation-timing-function:cubic-bezier(.65,0,.35,1)}25%,36.25%{transform:rotate(90deg);animation-timing-function:cubic-bezier(.65,0,.35,1)}50%,61.25%{transform:rotate(180deg);animation-timing-function:cubic-bezier(.65,0,.35,1)}75%,86.25%{transform:rotate(270deg);animation-timing-function:cubic-bezier(.65,0,.35,1)}100%{transform:rotate(360deg)}}
+@keyframes attOeil{0%,8.5%{opacity:1;transform:scale(1)}12%{opacity:0;transform:scale(.85)}95%{opacity:0;transform:scale(.85)}98.5%,100%{opacity:1;transform:scale(1)}}
+@keyframes attPt{0%{opacity:1}75%{opacity:.15}}
