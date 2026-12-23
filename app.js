@@ -112,7 +112,7 @@ let S;
    Version de travail (data.js en clair) : profil « local », paramètres protégés par le code.
    Site publié (data.enc.js) : les données sont chiffrées ; le mot de passe user ouvre la version sans prix d'achat,
    le mot de passe paramètres ouvre la version complète et les paramètres. */
-let PROFILE = 'local';
+let PROFILE = 'local', DEMO_KEY = null;
 const AUTH = 'podium-l4c84l-acces';
 const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const b64e = u => btoa(String.fromCharCode(...new Uint8Array(u)));
@@ -125,7 +125,7 @@ async function openBlob(key, blob) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 function useData(data) {
-  window.PODIUM_DEFAULT = data.cfg; PROFILE = data.profile;
+  window.PODIUM_DEFAULT = data.cfg; PROFILE = data.profile; DEMO_KEY = data.demo || null;
   LS_CFG = 'podium-l4c84l-config-' + PROFILE; // réglages séparés par profil sur un même poste
 }
 // clé mémorisée (« rester connecté » : localStorage, sinon le temps de la session)
@@ -880,6 +880,7 @@ function renderPodium() {
   const track = $('#track');
   $('#podiumTitle').textContent = isMixed() ? 'Équipement progressif + unifocal' : isProg() ? 'Verres progressifs' : 'Verres unifocaux';
   $('#podiumCount').textContent = current.length ? `${current.length} proposition${current.length > 1 ? 's' : ''} · du plus abordable au plus premium` : '';
+  $('#btnDemo').hidden = !isProg() && !isMixed();
   if (!current.length) {
     const why = trackOnly() ? (cfg.gammes.some(g => g.enabled && g.track) ? 'Seuls les verres Track sont proposés (CVP renseigné).' : 'CVP renseigné, mais aucune gamme Track n\'est active dans les paramètres.') : fitVerdict() === 'fit' && !S.opts.noFit && !curNet() ? 'Seuls les verres FIT sont proposés (FIT recommandé ; option « Non FIT » pour les verres standard).' : fitVerdict() == null && !curNet() ? (S.opts.showFit ? 'Valeur FIT manquante : curseur « Verres FIT » activé, seuls les verres FIT sont proposés.' : 'Valeur FIT manquante : seuls les verres non FIT sont proposés (curseur « Verres FIT » pour les afficher).') : '';
     track.innerHTML = `<div class="empty" style="flex:1"><b>Aucun verre ne correspond</b>${why} Assouplissez les filtres (traitement, matière, lumière bleue, anti-fatigue…) ou activez/tarifez des gammes dans les paramètres.</div>`;
@@ -1195,6 +1196,43 @@ function refresh() { if (S.step === 1) renderEntry(); else { renderRecap(); rend
 
 /* ---------- Fiches ---------- */
 function openModal(html) { $('#modalBody').innerHTML = html; $('#modal').hidden = false; }
+/* ---------- Démo verres (demo-verres.html, construite depuis PODIUM/demo-verres) ----------
+   S'ouvre avec le verre sélectionné à gauche, le Varilux XR à droite et l'addition du client. */
+function demoLens(o) {
+  if (!o) return null;
+  if (o.classA) return 'sante';
+  const n = o.g.name.toLowerCase();
+  return n.includes('prems') ? 'prems' : n.includes('inizio') ? 'inizio' : n.includes('edonis') ? 'edonis' : n.includes('p exten') ? 'pext' : /\bxr\b/.test(n) ? 'xr' : null;
+}
+// Page de la démo : en clair dans la version de travail ; sur le site, chiffrée et ouverte avec la clé reçue à la connexion
+let demoUrl = null;
+async function demoPage() {
+  if (!DEMO_KEY) return 'demo-verres.html';
+  if (demoUrl) return demoUrl;
+  const v = (document.querySelector('script[src^="app.js"]')?.getAttribute('src') || '').split('?')[1];
+  const r = await fetch(`demo-verres.enc${v ? '?' + v : ''}`);
+  if (!r.ok) throw new Error('démo ' + r.status);
+  const b = new Uint8Array(await r.arrayBuffer());
+  const key = await crypto.subtle.importKey('raw', b64d(DEMO_KEY), 'AES-GCM', false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, key, b.subarray(12));
+  return demoUrl = URL.createObjectURL(new Blob([pt], { type: 'text/html' }));
+}
+async function openDemo() {
+  const l = demoLens(current.find(o => o.key === S.selected)), a = l && l !== 'xr' ? l : 'prems';
+  const box = $('#demo'), f = document.createElement('iframe');
+  box.innerHTML = '<p class="demo-wait">Chargement de la démonstration…</p>';
+  box.hidden = false;
+  try {
+    const url = await demoPage();
+    if (box.hidden) return; // refermée entre-temps
+    f.title = 'Démonstration des verres';
+    f.src = `${url}#a=${a}&b=xr&add=${Math.max(addOf('od'), addOf('og')) || ''}`;
+    f.onload = () => f.contentWindow?.focus();
+    box.replaceChildren(f);
+  } catch (e) { closeDemo(); toast('Démonstration indisponible : actualisez la page puis réessayez'); }
+}
+function closeDemo() { $('#demo').hidden = true; $('#demo').replaceChildren(); $('#btnDemo').focus(); }
+window.addEventListener('message', e => { if (e.origin === location.origin && e.data === 'podium-demo-fermer') closeDemo(); });
 function closeModal() { $('#modal').hidden = true; $('#modalBody').innerHTML = ''; galleryKeys = null; }
 
 // Aides à la vente : images propres à la gamme (sinon celles de sa gamme de base) + visuel FIT / Track selon l'option
@@ -1431,6 +1469,7 @@ function bindMain() {
     S.pos = 0; renderLenses(); renderPodium();
   });
   // Podium
+  $('#btnDemo').onclick = openDemo;
   $('#prev').onclick = () => move(-1);
   $('#next').onclick = () => move(1);
   $('#track').addEventListener('click', e => {
@@ -1445,6 +1484,7 @@ function bindMain() {
   $('#viewport').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
   $('#viewport').addEventListener('touchend', e => { if (tx == null) return; const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 40) move(d < 0 ? 1 : -1); tx = null; });
   document.addEventListener('keydown', e => {
+    if (!$('#demo').hidden) { if (e.key === 'Escape') closeDemo(); return; }
     if (e.key === 'Escape' && !$('#modal').hidden) return closeModal();
     if (!$('#modal').hidden && galleryKeys) return galleryKeys(e);
     if ($('#stepPodium').hidden || !$('#modal').hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
