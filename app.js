@@ -1035,6 +1035,8 @@ function sendToMeo() {
   if (prisms.length) supps.push({ code: cfg.supplements.prismCode || '550', lib: 'Prisme standard', name: `Prisme standard ${prisms.map(eyeName).join('/')}`, eyes: prisms });
   logStat(o, l);
   const msg = { type: 'podium-verres', v: 3, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal, ...meoMesures() };
+  // prisme de l'ordonnance (supplément retenu) : puissance et base par œil, pour l'onglet Prisme de la fiche équipement
+  if (prisms.length) msg.prisme = Object.fromEntries(prisms.map(e => [e, { p: num(S.rx[e].prism).toFixed(2).replace('.', ','), b: num(S.rx[e].base) ? String(num(S.rx[e].base)) : '' }]));
   if (!avecPrecal) msg.boxing = null; // sans Précal : on ne remplit pas l'onglet Précalibrage
   // photo de la mesure de la colonne : transmise d'onglet à onglet (fiche client MyEasyOptic), jamais à un serveur
   const w = meo;
