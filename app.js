@@ -955,7 +955,7 @@ window.addEventListener('message', e => {
   fromMeo(e.data);
 });
 // Version minimale de l'extension MyEasyOptic : une ancienne version est signalée sur le poste
-const EXT_MIN = '1.17.0';
+const EXT_MIN = '1.19.0';
 const verNum = v => String(v || '0').split('.').reduce((t, x) => t * 1000 + (+x || 0), 0);
 function checkExtension(v) {
   if (verNum(v) >= verNum(EXT_MIN)) return;
