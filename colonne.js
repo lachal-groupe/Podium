@@ -84,10 +84,10 @@ const Colonne = (() => {
   }
   function importer(m) {
     const f = m.f, dvo = paire(f.BVD), cro = paire(f._ERC_BVD);
-    const alt = { dvo: dvo.od ? { dvod: fr(dvo.od), dvog: fr(dvo.og) } : null, cro: cro.od ? { crod: fr(cro.od), crog: fr(cro.og) } : null };
+    const alt = { dvo: dvo.od ? { dvod: fr(dvo.od), dvog: fr(dvo.og) } : null, cro: num(cro.od) > 0 && num(cro.og) > 0 ? { crod: fr(cro.od), crog: fr(cro.og) } : null };
     // mesures FIT (le code CVP reste saisi à la main)
     for (const id of ['dvod', 'dvog', 'crod', 'crog']) delete S.mes[id];
-    S.alt = alt.dvo ? 'dvo' : alt.cro ? 'cro' : S.alt;
+    S.alt = alt.cro ? 'cro' : 'dvo'; // DCRO mesurée par la colonne : prioritaire ; sinon DVO
     Object.assign(S.mes, alt[S.alt] || {});
     if (f.PANTO) S.mes.panto = fr(f.PANTO);
     if (f.ZTILT) S.mes.galbe = fr(f.ZTILT);
@@ -241,7 +241,8 @@ const Colonne = (() => {
   // carte sans photo : les mesures elles-mêmes permettent de reconnaître le client
   function resume(f) {
     const pr = (v, u = '') => { const x = paire(v); return x.od ? `${fr(x.od)}${x.og !== x.od ? ' / ' + fr(x.og) : ''}${u}` : '—'; };
-    const l = [['DVO', pr(f.BVD)], ['Écart VL', pr(f.IPD)], ['Hauteur', pr(f.OCHT)], ['Panto · galbe', [f.PANTO, f.ZTILT].map(v => v ? fr(v) + '°' : '—').join(' · ')],
+    const cro = paire(f._ERC_BVD), aCro = num(cro.od) > 0 && num(cro.og) > 0;
+    const l = [aCro ? ['CRO', pr(f._ERC_BVD)] : ['DVO', pr(f.BVD)], ['Écart VL', pr(f.IPD)], ['Hauteur', pr(f.OCHT)], ['Panto · galbe', [f.PANTO, f.ZTILT].map(v => v ? fr(v) + '°' : '—').join(' · ')],
       ['Monture A · B · D', [f.HBOX, f.VBOX, f.DBL].map(v => v ? fr(v) : '—').join(' · ')]];
     return `<div class="col-sum"><small>Photo absente : mesures</small>${l.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
   }

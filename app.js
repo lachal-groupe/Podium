@@ -345,7 +345,7 @@ function netMatAllowed(R, mat, eyes) {
 // Suppléments de fabrication liés à la correction (cylindre, forte sphère…) : œil le plus cher
 const netExtra = (R, eyes) => Math.max(0, ...eyes.map(x => (R.extra || []).reduce((t, e) => t + (ruleMatch(e.when, x) ? +e.supp || 0 : 0), 0)));
 // Verre individualisé (Kalixia) : tarif plein si au moins une mesure saisie sort des normes, sinon décote
-const fitJustified = F => Object.entries(F.norms || {}).some(([id, r]) => (id === 'dvo' ? ['dvod', 'dvog'] : [id]).some(k => { const v = num(S.mes[k]); return v != null && !inRange(v, r); }));
+const fitJustified = F => Object.entries(F.norms || {}).some(([id, r]) => (id === 'dvo' ? ['dvod', 'dvog'] : [id]).some(k => { const v = num(S.mes[k]) ?? num(S.colonne?.alt?.dvo?.[k]); return v != null && !inRange(v, r); }));
 // Prix réseau selon les règles de la grille (fiches Essilor « Podium – Règles … ») :
 //  - Actil (base) : relevé MyEasyOptic (sphère ≤ 2) − base de la matière relevée + base de la matière pour la classe de sphère ;
 //  - autres : tarif relevé dans MyEasyOptic, identique quelle que soit la correction ;
@@ -507,7 +507,7 @@ function offers() {
   const out = [];
   for (const g of cfg.gammes) {
     if (!inScope(g) || g.type !== type) continue;
-    if (S.opts.antifatigue ? !g.antifatigue || (boostOf(g) && boostOf(g) !== curBoost()) : boostOf(g)) continue;
+    if (antiFat() ? !g.antifatigue || (boostOf(g) && boostOf(g) !== curBoost()) : boostOf(g)) continue;
     if (track) { if (!g.track) continue; }              // CVP renseigné : uniquement des verres Track
     else if (g.track) continue;                        // un verre Track n'est proposé qu'avec un CVP
     else if (curNet()) { /* grille tarifaire : verres FIT et non FIT proposés ensemble, mesures non prises en compte */ }
@@ -764,9 +764,9 @@ function renderFilters() {
       ? `<span class="dd"><button type="button" class="dd-btn" id="arBtn">${esc(arLabel)} ▾</button>${arOpen ? `<span class="dd-pop">${shownTr.map(t => `<label><input type="checkbox" data-ar="${t.id}" ${arSel.includes(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('')}<button type="button" class="link" id="arAll">Tout afficher</button></span>` : ''}</span>`
       : '<small>Choisir les traitements</small>') +
     tog('photo', 'Transitions', '', S.opts.photo ? `<span class="sub-opts"><select id="tintSel">${photoTints.map(t => `<option value="${t.id}" ${t.id === S.opts.tint ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>${tintColors().length ? `<select id="colorSel">${tintColors().map(c => `<option value="${esc(c.name)}" ${c.name === curColor()?.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}</span>` : '<small>Verres photochromiques</small>') +
-    tog('antifatigue', 'Anti-fatigue', '', S.opts.antifatigue
+    (isProg() ? '' : tog('antifatigue', 'Anti-fatigue', '', S.opts.antifatigue
       ? `<select id="boostSel">${boostLevels().map(b => `<option value="${b}" ${b === curBoost() ? 'selected' : ''}>Boost ${b.replace('.', ',')}</option>`).join('')}</select>`
-      : '<small>Eyezen Boost</small>') +
+      : '<small>Eyezen Boost</small>')) +
     tog('panierA', 'Panier A', '100 % Santé') +
     // FIT recommandé : l'opticien peut sortir de la préconisation et proposer des verres standard
     (cvpSet() ? `<div class="tog ${!S.opts.noTrack ? 'on' : ''} ${S.opts.panierA ? 'locked' : ''}" data-opt="noTrack" role="switch" aria-checked="${!S.opts.noTrack}" tabindex="0"><span class="sw"></span><span>Track<br><small>CVP renseigné : verres Track</small></span></div>` : '') +
@@ -1106,7 +1106,7 @@ function statDetails(o, frame, prism) {
     transitions: tint?.photo ? `${tint.name}${curColor() ? ' ' + curColor().name : ''}` : 'non',
     precal: yn(o.precal),
     prisme: yn(prism > 0),
-    antiFatigue: S.opts.antifatigue ? `Boost ${curBoost() || ''}`.trim() : 'non',
+    antiFatigue: antiFat() ? `Boost ${curBoost() || ''}`.trim() : 'non',
     rangPodium: rank >= 0 ? rank + 1 : '',
     nbPropositions: current.length,
     prixVerres: fr(o.pair || 0),
@@ -1158,7 +1158,7 @@ function renderMini() {
     if (fitVerdict() === 'fit' && !trackOnly() && curNet()) chips.push('Verres FIT recommandés');
     if (mat && matWarnings(mat).length) chips.push('⚠ Amincissement à vérifier');
     if (frameMatWarn(mat)) chips.push(`⚠ ${mat.name} non recommandé pour ce montage`);
-    if (o.antifatigue) chips.push(`Anti-fatigue · Boost ${String(curBoost() || '').replace('.', ',')}`);
+    if (antiFat()) chips.push(`Anti-fatigue · Boost ${String(curBoost() || '').replace('.', ',')}`);
   }
   $('#ctrlMini').innerHTML = `<span class="mini-l">Options</span>${chips.map(c => `<span class="pill">${esc(c)}</span>`).join('') || '<span class="pill">Aucune option</span>'}<span class="mini-e">⚙ Modifier les options</span>`;
 }
@@ -1171,18 +1171,27 @@ function rxSign() {
   for (const e of ['od', 'og']) { const s = num(S.rx[e].sph) || 0; if (Math.abs(s) > Math.abs(best)) best = s; }
   return Math.sign(best);
 }
+const TR_OFFICE = 'cz-n-look';
+// Anti-fatigue (Eyezen Boost) : verres unifocaux seulement
+const antiFat = () => S.opts.antifatigue && !isProg();
 // Options pré-cochées (paramètres du réseau ou hors réseau) : appliquées à l'arrivée sur le podium,
 // à nouveau seulement si le réseau ou le sens de la correction change (les choix de l'opticien sont conservés)
 function applyDefaults() {
   const sign = rxSign(), sig = (S.network || '') + '|' + sign;
   if (S.defSig === sig) return;
+  const net = S.defSig == null || S.defSig.split('|')[0] !== (S.network || '');
   S.defSig = sig;
+  if (net) { // Natural Look coché d'office hors réseau seulement ; en réseau, tous les traitements du réseau
+    const ok = !curNet() && cfg.treatments.some(t => t.id === TR_OFFICE && t.shown !== false);
+    S.opts.ar = ok; S.opts.arSel = ok ? [TR_OFFICE] : [];
+  }
   const def = optScope().defaults || {};
   for (const k of ['precal', 'blue', 'ar', 'photo', 'antifatigue']) {
     const v = def[k];
     if (!v) continue; // au choix de l'opticien
     S.opts[k] = v === 'on' || (v === 'pos' && sign > 0) || (v === 'neg' && sign < 0);
   }
+  if (S.opts.photo && S.opts.blueMat && !def.blue) S.opts.blue = false; // pas de verre Transitions en matière filtrante
 }
 
 function showStep(n) {
@@ -1436,6 +1445,11 @@ function bindMain() {
     const t = e.target.closest('[data-opt]'); if (!t || t.classList.contains('locked')) return;
     S.opts[t.dataset.opt] = !S.opts[t.dataset.opt];
     if (t.dataset.opt === 'ar') arOpen = S.opts.ar;
+    // Transitions décoché : filtre lumière bleue « Matière » activé (décochable) ; recoché : retiré, les deux n'existent pas ensemble
+    if (t.dataset.opt === 'photo') {
+      if (!S.opts.photo) Object.assign(S.opts, { blue: true, blueMat: true, blueTr: false });
+      else if (S.opts.blueMat) S.opts.blue = false;
+    }
     if (t.dataset.opt === 'noFit' || t.dataset.opt === 'noTrack' || t.dataset.opt === 'panierA') renderRecap();
     S.pos = 0; renderFilters(); renderPodium();
   });
