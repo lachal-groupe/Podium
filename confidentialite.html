@@ -15,23 +15,29 @@
 <body>
 <main>
 <h1>Podium L4C84L pour MyEasyOptic : politique de confidentialité</h1>
-<p class="d">Dernière mise à jour : 30 octobre 2026</p>
+<p class="d">Dernière mise à jour : 30 décembre 2026</p>
 
 <h2>À quoi sert l'extension</h2>
-<p>Cette extension est un outil interne du Groupe Lachal (Atol Les Opticiens), réservé à ses collaborateurs. Elle relie le logiciel de gestion MyEasyOptic à Podium L4C84L, l'application de présentation des verres : elle transmet la correction et le prix de la monture à Podium, puis reporte le verre choisi dans le devis.</p>
+<p>Cette extension est un outil interne du Groupe Lachal (Atol Les Opticiens), réservé à ses collaborateurs. Elle relie le logiciel de gestion MyEasyOptic à Podium L4C84L, l'application de présentation des verres : elle transmet la correction et le prix de la monture à Podium, puis reporte le verre choisi dans le devis. Elle peut aussi préparer la commande de ces verres sur Opsysweb, le site de commande d'Essilor. Elle n'envoie jamais la commande : le collaborateur la relit et l'envoie lui-même.</p>
 
 <h2>Données lues</h2>
-<p>L'extension ne fonctionne que sur <b>hds.myeasyoptic.com</b>, quand le collaborateur l'utilise depuis un devis. Elle lit à l'écran :</p>
+<p>L'extension lit les données sur <b>hds.myeasyoptic.com</b>, quand le collaborateur l'utilise depuis un devis. Elle lit à l'écran :</p>
 <ul>
   <li>la correction optique du client et le prix de la monture ;</li>
   <li>le nom et le prénom du client ;</li>
   <li>le nom du magasin, son code client MyEasyOptic et le nom du collaborateur connecté ;</li>
-  <li>la présence ou non d'une mutuelle dans le dossier, et son nom.</li>
+  <li>la présence ou non d'une mutuelle dans le dossier, et son nom ;</li>
+  <li>pour une commande : le verre choisi et ses suppléments, les mesures de centrage et de port, les cotes et le type de la monture, et les observations du dossier.</li>
 </ul>
 
 <h2>Utilisation et transmission</h2>
-<p>L'extension transmet ces données directement, dans le navigateur, à la fenêtre Podium L4C84L (lachal-groupe.github.io). Elle ne conserve aucune donnée et ne les envoie elle-même à aucun serveur. Elle n'a aucune finalité publicitaire et ne revend aucune donnée.</p>
+<p>L'extension transmet ces données directement, dans le navigateur, à la fenêtre Podium L4C84L (lachal-groupe.github.io). Elle ne les envoie elle-même à aucun serveur. Elle n'a aucune finalité publicitaire et ne revend aucune donnée.</p>
 <p>L'application Podium utilise ces données pour présenter les verres et leurs tarifs. Lors de l'envoi du choix vers MyEasyOptic, elle ajoute une ligne au suivi d'utilisation interne du Groupe Lachal, dans un tableur Google Sheets à accès restreint : date, magasin, collaborateur, client, mesures renseignées ou non, produit choisi, montant et réseau.</p>
+
+<h2>Commande de verres sur Opsysweb</h2>
+<p>Quand le collaborateur clique sur « Commander », l'extension remplit le formulaire de commande d'Opsysweb (euopsysweb.com) avec le nom et le prénom du client, sa correction, ses mesures, le verre et la monture. Opsysweb est exploité par Essilor, fournisseur des verres. La fiche est gardée en mémoire le temps du remplissage, puis effacée, au plus tard à la fermeture de l'onglet ou du navigateur.</p>
+<p>Si la session a expiré, l'extension passe par le portail EssilorPRO (essilor-pro.com) et sa page de connexion. L'identifiant et le mot de passe sont remplis par le navigateur ou par le collaborateur : l'extension ne les enregistre pas et ne les transmet pas.</p>
+<p>La seule information conservée sur l'ordinateur est la correspondance entre les types de monture des deux logiciels. Elle ne concerne aucun client.</p>
 
 <h2>Vos droits</h2>
 <p>Les clients et collaborateurs peuvent exercer leurs droits d'accès, de rectification et d'effacement auprès du Groupe Lachal, par l'intermédiaire de leur magasin Atol ou de leur responsable.</p>
