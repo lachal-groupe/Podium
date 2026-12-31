@@ -561,7 +561,7 @@ function rxError(field, v) {
   if (field === 'sph') return Math.abs(n) > 25 ? 'La sphère va de −25,00 à +25,00' : step ? 'La sphère se saisit par pas de 0,25' : null;
   if (field === 'cyl') return Math.abs(n) > 6 ? 'Le cylindre va de −6,00 à +6,00' : step ? 'Le cylindre se saisit par pas de 0,25' : null;
   if (field === 'prism') return n < 0.5 || n > 12 ? 'Le prisme va de 0,50 à 12,00' : step ? 'Le prisme se saisit par pas de 0,25' : null;
-  if (field === 'base') return !Number.isInteger(n) || n < 1 || n > 360 ? 'La base du prisme va de 1 à 360°' : null;
+  if (field === 'base') return !Number.isInteger(n) || n < 0 || n > 360 ? 'La base du prisme va de 0 à 360°' : null;
   if (field === 'add') return n < 0 ? "L'addition est toujours positive" : n > 4 ? "L'addition ne dépasse pas +4,00" : step ? "L'addition se saisit par pas de 0,25" : null;
   return null;
 }
@@ -1036,7 +1036,7 @@ function sendToMeo() {
   logStat(o, l);
   const msg = { type: 'podium-verres', v: 3, od: l.od.lab, og: l.og.lab, odCode: l.od.code, ogCode: l.og.code, supps, precal: !!o.precal, ...meoMesures() };
   // prisme de l'ordonnance (supplément retenu) : puissance et base par œil, pour l'onglet Prisme de la fiche équipement
-  if (prisms.length) msg.prisme = Object.fromEntries(prisms.map(e => [e, { p: num(S.rx[e].prism).toFixed(2).replace('.', ','), b: num(S.rx[e].base) ? String(num(S.rx[e].base)) : '' }]));
+  if (prisms.length) msg.prisme = Object.fromEntries(prisms.map(e => [e, { p: num(S.rx[e].prism).toFixed(2).replace('.', ','), b: num(S.rx[e].base) != null ? String(num(S.rx[e].base)) : '' }]));
   if (!avecPrecal) msg.boxing = null; // sans Précal : on ne remplit pas l'onglet Précalibrage
   // photo de la mesure de la colonne : transmise d'onglet à onglet (fiche client MyEasyOptic), jamais à un serveur
   const w = meo;
