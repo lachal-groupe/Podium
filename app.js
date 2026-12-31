@@ -35,7 +35,7 @@ function migrate(c) {
   for (const f of c.frames || []) { const df = window.PODIUM_DEFAULT.frames?.find(x => x.id === f.id); if (f.ok === undefined && df?.ok) f.ok = clone(df.ok); }
   if (!c.netClasses) c.netClasses = clone(window.PODIUM_DEFAULT.netClasses || []);
   if (!c.stores) c.stores = clone(window.PODIUM_DEFAULT.stores || []);
-  for (const st of c.stores) { const ds = window.PODIUM_DEFAULT.stores?.find(x => x.name === st.name); if (st.track === undefined && ds?.track !== undefined) st.track = ds.track; }
+  for (const st of c.stores) { const ds = window.PODIUM_DEFAULT.stores?.find(x => x.name === st.name); for (const k of ['track', 'colonne', 'opsysweb']) if (st[k] === undefined && ds?.[k] !== undefined) st[k] = ds[k]; }
   if (!c.stats) c.stats = clone(window.PODIUM_DEFAULT.stats || { url: '', token: '' });
   if (!c.noNetwork) c.noNetwork = clone(window.PODIUM_DEFAULT.noNetwork || { treatments: [], defaults: {} });
   // grilles relevées dans MyEasyOptic : un relevé plus récent remplace verres et tarifs de la copie locale
@@ -641,7 +641,7 @@ function renderColSrc() {
   const src = S.mesSource;
   el.innerHTML = src?.type === 'colonne'
     ? `<span class="col-chip">📷 Colonne · ${esc(src.label)}</span>${Colonne.active() ? ' <button class="link" data-colonne="ouvrir">changer</button>' : ''}`
-    : Colonne.active() ? `<button class="link" data-colonne="ouvrir">📷 Mesures de la colonne</button>` : '<span class="ctr-off">Saisie manuelle · poste sans colonne</span>';
+    : Colonne.active() ? `<button class="link" data-colonne="ouvrir">📷 Mesures de la colonne</button>` : '<span class="ctr-off">Saisie manuelle</span>';
 }
 function buildNetSeg() {
   $('#netSeg').innerHTML = (cfg.networks || []).map(n => `<button type="button" data-net="${esc(n.id)}" aria-pressed="false">${esc(n.name)}</button>`).join('');

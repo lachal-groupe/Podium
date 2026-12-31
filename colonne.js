@@ -119,6 +119,7 @@ const Colonne = (() => {
     }, 300);
   }
   function nouveauDossier() {
+    renderColSrc(); // le magasin vient d'être reconnu : colonne activée ou non
     const k = cle(), m = k && memos()[k];
     if (m) {
       Object.assign(S, { mes: m.mes || S.mes, alt: m.alt || S.alt, mon: m.mon || {}, mesSource: m.mesSource || null, colonne: m.colonne || null });
@@ -154,7 +155,7 @@ const Colonne = (() => {
   const SANS = 'podium-colonne-poste';
   async function ouvrir(manuel) {
     if (!supporte()) { if (manuel) toast('Ce navigateur ne permet pas de lire le dossier des mesures (utilisez Chrome).'); return; }
-    const h = await dossier();
+    const h = await dossier(); aDossier = !!h;
     if (!manuel && !active()) { etat('sans-colonne'); return; }
     if (!h) {
       etat('non-regle');
@@ -275,9 +276,17 @@ const Colonne = (() => {
     }
   });
   /* ---------- roue ⚙ du cadre Mesures : poste sans colonne (panne…), dossier SCAN ---------- */
-  const active = () => localStorage.getItem(SANS) !== 'aucune';
+  // Import activé par magasin (Paramètres › Magasins) ; magasin non reconnu : seulement si le dossier SCAN est déjà réglé sur ce poste
+  let aDossier = false;
+  dossier().then(h => { aDossier = !!h; if (h && cfg) renderColSrc(); });
+  const magasinOk = () => { const st = storeOf(); return st ? !!st.colonne : aDossier; };
+  const active = () => magasinOk() && localStorage.getItem(SANS) !== 'aucune';
   async function reglages() {
     const pop = $('#mesPop'), h = await dossier();
+    if (!magasinOk()) {
+      pop.innerHTML = `<div class="gp-row"><span><b>Import de la colonne non activé</b><small>${storeOf() ? `Magasin ${esc(storeOf().name)}` : 'Magasin non reconnu'} : les mesures se saisissent à la main. L'import s'active dans Paramètres › Magasins.</small></span></div>`;
+      return;
+    }
     pop.innerHTML = `<label class="gp-row"><input type="checkbox" id="sansCol" ${active() ? '' : 'checked'}> <span><b>Je n'ai pas de colonne</b><small>Colonne en panne ou absente : Podium ne propose plus les photos de mesure sur ce poste.</small></span></label>
       <div class="gp-row gp-dir"><span><small>Dossier des mesures</small><b>${h ? esc(h.name) : 'non réglé'}</b></span>
         <button class="link" data-gear="dossier" ${active() && supporte() ? '' : 'disabled'}>${h ? 'Changer' : 'Choisir'}</button></div>`;
